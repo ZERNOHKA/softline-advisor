@@ -16,6 +16,7 @@ export function createApp(
   db: DatabaseSync,
   agent?: Agent,
   localDiagnostics = false,
+  frontendPath?: string,
 ) {
   const app = express();
   app.disable("x-powered-by");
@@ -89,6 +90,17 @@ export function createApp(
     });
   }
   if (agent) app.use("/api/agent", agentRoutes(agent, localDiagnostics));
+  if (frontendPath) {
+    app.use((_req, res, next) => {
+      res.set({
+        "Content-Security-Policy":
+          "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+      });
+      next();
+    }, express.static(frontendPath));
+  }
   app.use((_req, res) => res.status(404).json({ error: "route_not_found" }));
   const errors: ErrorRequestHandler = (err, _req, res, _next) => {
     if (res.headersSent) {

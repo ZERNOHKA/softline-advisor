@@ -42,7 +42,14 @@ export function agentRoutes(agent: Agent, traceEnabled: boolean) {
   );
   router.post("/sessions/:id/messages", async (req, res) => {
     const input = messageInput.parse(req.body);
-    res.json(await agent.send(...credentials(req), input));
+    const requestId = req.get("Idempotency-Key");
+    res.json(
+      await agent.send(
+        ...credentials(req),
+        input,
+        requestId === undefined ? undefined : z.uuid().parse(requestId),
+      ),
+    );
   });
   router.get("/sessions/:id/trace", (req, res) => {
     if (!traceEnabled) {

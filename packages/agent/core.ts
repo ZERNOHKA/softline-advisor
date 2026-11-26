@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 import { inputText } from "./response.js";
 import {
   interpretation,
@@ -59,8 +60,18 @@ export class Agent {
     }
     return row;
   }
-  async send(id: string, token: string, input: Input) {
+  async send(id: string, token: string, input: Input, requestId?: string) {
     const { state: previous, trace } = this.read(id, token);
+    const receipt = requestId
+      ? {
+          id: requestId,
+          fingerprint: createHash("sha256")
+            .update(JSON.stringify(input))
+            .digest("hex"),
+        }
+      : undefined;
+    const replay = receipt && this.sessions.replay(previous, receipt);
+    if (replay) return replay;
     if (this.busy.has(id)) throw new AgentError("TURN_IN_PROGRESS", 409);
     if (this.busy.size >= 6) throw new AgentError("AGENT_BUSY");
     if (previous.turn >= 50) throw new AgentError("SESSION_TURN_LIMIT", 409);
@@ -149,10 +160,12 @@ export class Agent {
         count: result.products.length,
       });
       return {
-        state: this.sessions.save(state, previous.revision, [
-          ...trace,
-          ...events,
-        ]),
+        state: this.sessions.save(
+          state,
+          previous.revision,
+          [...trace, ...events],
+          receipt,
+        ),
         reply: result,
       };
     } catch (e) {

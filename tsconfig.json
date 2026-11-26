@@ -12,9 +12,9 @@
     "skipLibCheck": true
   },
   "include": [
-    "apps/**/*.ts",
+    "apps/api/**/*.ts",
     "packages/**/*.ts",
-    "tests/**/*.ts",
+    "tests/*.ts",
     "scripts/**/*.ts"
   ]
 }

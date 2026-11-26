@@ -12,6 +12,7 @@ import { AgentError } from "./provider.js";
 
 const digest = (secret: string) =>
   createHash("sha256").update(secret).digest("hex");
+type Receipt = { id: string; fingerprint: string };
 export function fresh(id: string, revision = 0): State {
   return {
     id,
@@ -53,6 +54,9 @@ export class Sessions {
       this.db.exec(
         "BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS agent_sessions (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, revision INTEGER NOT NULL, state TEXT NOT NULL, trace TEXT NOT NULL, updated_at TEXT NOT NULL); PRAGMA application_id=1397506373; COMMIT;",
       );
+      this.db.exec(
+        "CREATE TABLE IF NOT EXISTS agent_turn_receipts (session_id TEXT NOT NULL REFERENCES agent_sessions(id), request_id TEXT NOT NULL, fingerprint TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(session_id,request_id));",
+      );
     } catch (e) {
       this.db.close();
       throw e;
@@ -89,22 +93,47 @@ export class Sessions {
       trace: JSON.parse(String(row.trace)) as Trace[],
     };
   }
-  save(state: State, expected: number, trace: Trace[]) {
-    const next = { ...state, revision: expected + 1 };
-    const result = this.db
+  replay(state: State, receipt: Receipt) {
+    const accepted = this.db
       .prepare(
-        "UPDATE agent_sessions SET revision=?,state=?,trace=?,updated_at=? WHERE id=? AND revision=?",
+        "SELECT fingerprint,revision FROM agent_turn_receipts WHERE session_id=? AND request_id=?",
       )
-      .run(
-        next.revision,
-        JSON.stringify(next),
-        JSON.stringify(trace.slice(-160)),
-        new Date().toISOString(),
-        state.id,
-        expected,
-      );
-    if (result.changes !== 1) throw new AgentError("SESSION_CHANGED", 409);
-    return next;
+      .get(state.id, receipt.id);
+    if (!accepted) return null;
+    if (accepted.fingerprint !== receipt.fingerprint)
+      throw new AgentError("REQUEST_KEY_CONFLICT", 409);
+    if (accepted.revision !== state.revision || !state.last)
+      throw new AgentError("REQUEST_SUPERSEDED", 409);
+    return { state, reply: state.last };
+  }
+  save(state: State, expected: number, trace: Trace[], receipt?: Receipt) {
+    const next = { ...state, revision: expected + 1 };
+    if (receipt) this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = this.db
+        .prepare(
+          "UPDATE agent_sessions SET revision=?,state=?,trace=?,updated_at=? WHERE id=? AND revision=?",
+        )
+        .run(
+          next.revision,
+          JSON.stringify(next),
+          JSON.stringify(trace.slice(-160)),
+          new Date().toISOString(),
+          state.id,
+          expected,
+        );
+      if (result.changes !== 1) throw new AgentError("SESSION_CHANGED", 409);
+      if (receipt) {
+        this.db
+          .prepare("INSERT INTO agent_turn_receipts VALUES(?,?,?,?)")
+          .run(state.id, receipt.id, receipt.fingerprint, next.revision);
+        this.db.exec("COMMIT");
+      }
+      return next;
+    } catch (e) {
+      if (receipt) this.db.exec("ROLLBACK");
+      throw e;
+    }
   }
   reset(id: string, token: string) {
     const { state } = this.read(id, token);

@@ -15,7 +15,7 @@ const availability = new RegExp(
   "iu",
 );
 const directCompare =
-  /^сравни(?:те)?\s+(?:карточки|предложения)\s+id\s+(\d{1,10})\s*(?:и|,)\s*id\s+(\d{1,10})(?:\s+по (?:цене(?: и редакции)?|редакции))?[.!?]?$/iu;
+  /^сравни(?:те)?\s+(?:карточки|предложения)\s+id\s+(\d{1,10})(?:\s*(?:и|,)\s*id\s+(\d{1,10})){1,2}(?:\s+по (?:цене(?: и редакции)?|редакции))?[.!?]?$/iu;
 const directCard =
   /^(найди(?:те)?|покажи(?:те)?|сколько стоит)\s+(?:карточк[уа]|предложение)\s+(?:с\s+)?id[: ]+(\d{1,10})[.!?]?$/iu;
 
@@ -31,8 +31,10 @@ export function localIntent(text: string, hasSku: (value: string) => boolean) {
       primary: availabilityArticle ? "AVAILABILITY_REQUEST" : "PRODUCT_LOOKUP",
       set: { sku: article ?? availabilityArticle },
     });
-  const comparison = directCompare.exec(value);
-  if (comparison && comparison[1] !== comparison[2])
+  const comparison = directCompare.test(value)
+    ? [...value.matchAll(/\bid\s+(\d+)/giu)].map((match) => match[1])
+    : [];
+  if (comparison.length >= 2 && new Set(comparison).size === comparison.length)
     return interpretation.parse({
       primary: "PRODUCT_COMPARISON",
       clear: ["sku", "product", "needs", "alternative"],

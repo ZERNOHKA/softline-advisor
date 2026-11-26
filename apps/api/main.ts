@@ -37,7 +37,14 @@ try {
   const diagnostics =
     process.env.AGENT_TRACE_ENABLED === "true" &&
     ["127.0.0.1", "::1"].includes(host);
-  const server = createServer(createApp(db, agent, diagnostics));
+  const server = createServer(
+    createApp(
+      db,
+      agent,
+      diagnostics,
+      resolve(import.meta.dirname, "../../web"),
+    ),
+  );
   server.once("error", (e: NodeJS.ErrnoException) => {
     console.error("Listen failed", e.code ?? "network_error");
     db.close();

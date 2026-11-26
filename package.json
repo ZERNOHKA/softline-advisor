@@ -7,12 +7,15 @@
     "node": ">=24.12.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.json && vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json",
     "lint": "eslint .",
-    "format:check": "prettier --check apps packages scripts/*.ts scripts/*.mjs tests/*.ts knowledge/*.json *.json *.mjs",
-    "format": "prettier --write apps packages scripts/*.ts scripts/*.mjs tests/*.ts knowledge/*.json *.json *.mjs",
+    "format:check": "prettier --check apps packages scripts/*.ts scripts/*.mjs tests/*.ts tests/e2e knowledge/*.json *.json *.mjs *.config.ts",
+    "format": "prettier --write apps packages scripts/*.ts scripts/*.mjs tests/*.ts tests/e2e knowledge/*.json *.json *.mjs *.config.ts",
     "start": "node --env-file-if-exists=.env dist/apps/api/main.js",
+    "dev:web": "vite",
+    "test:e2e": "playwright test",
+    "test:e2e:live": "node --env-file-if-exists=.env tests/e2e/live.mjs",
     "agent": "node --env-file-if-exists=.env dist/scripts/agent-cli.js",
     "test": "npm run build && node --test dist/tests/*.test.js && python -m unittest discover -s tests -p test_*.py",
     "import": "python scripts/import_catalog.py",
@@ -27,14 +30,22 @@
   },
   "dependencies": {
     "express": "^5.1.0",
+    "lucide-react": "^1.81.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
     "zod": "^4.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@types/express": "^5.0.0",
     "@types/node": "^24.0.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
     "eslint": "^9.0.0",
     "prettier": "^3.6.0",
     "typescript": "~5.9.3",
-    "typescript-eslint": "^8.45.0"
+    "typescript-eslint": "^8.45.0",
+    "vite": "^7.3.8"
   }
 }
