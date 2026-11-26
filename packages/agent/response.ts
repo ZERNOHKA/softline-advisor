@@ -144,7 +144,12 @@ export function compose(state: State, content: Content): Response {
   if (
     content.costStatus === "LICENSING_UNVERIFIED" ||
     state.primary === "LICENSE_RENEWAL" ||
-    state.secondary.includes("LICENSE_RENEWAL")
+    state.secondary.includes("LICENSE_RENEWAL") ||
+    content.evaluations?.some(
+      (entry) =>
+        products.some((p) => p.id === entry.product.id) &&
+        entry.checks.some((check) => check.key === "license_entitlement"),
+    )
   )
     warnings.push(
       "Итог и право на продление требуют проверки правил лицензирования.",

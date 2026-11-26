@@ -66,6 +66,18 @@ export function kindValue(raw: string) {
   if (/^(?:подписка|subscription)$/u.test(s)) return "subscription";
   return s;
 }
+const renewalTitle = /продлени|\brenewal\b/iu;
+export function isRenewalOffer(product: Pick<Card, "name" | "attributes">) {
+  return (
+    renewalTitle.test(product.name) ||
+    product.attributes.some(
+      (attr) =>
+        attr.known &&
+        normalize(attr.name) === "тип лицензии" &&
+        kindValue(attr.value ?? "") === "renewal",
+    )
+  );
+}
 export function licensing(product: Card): LicenseFact[] {
   const result: LicenseFact[] = [];
   for (const e of product.evidence) {
@@ -118,7 +130,7 @@ export function licensing(product: Card): LicenseFact[] {
     /(?:версия|\bversion)\s+([0-9]{1,4}(?:\.[0-9]+){0,3})(?=$|[\s,).])/iu,
   );
   if (version) hint("version", normalize(version[1]!));
-  if (/продлени|renewal/iu.test(raw)) hint("kind", "renewal");
+  if (renewalTitle.test(raw)) hint("kind", "renewal");
   if (/подписк|subscription/iu.test(raw)) hint("kind", "subscription");
   if (/расширени|expansion/iu.test(raw)) hint("kind", "expansion");
   if (/обновлени|upgrade/iu.test(raw)) hint("kind", "upgrade");

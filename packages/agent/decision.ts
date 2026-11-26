@@ -268,6 +268,17 @@ export function decide(
       );
     const extractedNeeds = effective(state.fields, "needs");
     const areas = inferAreas(purpose ?? "", product ?? "", rawText);
+    const version = effective(state.fields, "version");
+    const edition = effective(state.fields, "edition");
+    const namedWindowsEdition =
+      product &&
+      edition &&
+      /\bwindows\b/u.test(normalize(product)) &&
+      areas[0] === "os" &&
+      (intents.includes("PRODUCT_LOOKUP") ||
+        intents.includes("AVAILABILITY_REQUEST"))
+        ? normalize(edition)
+        : null;
     const requestedNeeds =
       extractedNeeds ??
       (recommend && areas.length > 1
@@ -343,6 +354,7 @@ export function decide(
         (areas.length > 0 ||
           !product ||
           (license !== "renewal" && license !== "upgrade"))) ||
+        namedWindowsEdition ||
         areas.some((area) => area === "archive" || area === "edms"));
     const scoped = (
       area: Area,
@@ -471,7 +483,12 @@ export function decide(
         const family = [
           ...new Set(
             normalize(
-              [product, purpose, archive ? subjectLabel(area) : ""]
+              [
+                product,
+                purpose,
+                archive ? subjectLabel(area) : "",
+                ...(namedWindowsEdition ? [version, edition] : []),
+              ]
                 .filter(Boolean)
                 .join(" "),
             ).split(" "),
@@ -482,7 +499,10 @@ export function decide(
             ? (family.slice(0, 105).trim() + " " + users).trim()
             : undefined;
         const q =
-          (withCapacity ?? (archive ? family : (product ?? purpose)))
+          (
+            withCapacity ??
+            (archive || namedWindowsEdition ? family : (product ?? purpose))
+          )
             ?.slice(0, 120)
             .trim() || undefined;
         let matches = scoped(area, q, !product);
@@ -493,6 +513,13 @@ export function decide(
             false,
           );
         matches.forEach(({ item, subject }, index) => {
+          if (
+            namedWindowsEdition &&
+            !(" " + normalize(item.name) + " ").includes(
+              " " + namedWindowsEdition + " ",
+            )
+          )
+            return;
           queryRank.set(item.id, index);
           subjects.set(item.id, subject);
           add(item);

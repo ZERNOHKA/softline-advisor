@@ -1,6 +1,7 @@
 import { normalize, skuKey } from "../core/input.js";
 import {
   kindValue,
+  isRenewalOffer,
   licensing,
   licenseConflict,
   termValue,
@@ -329,6 +330,16 @@ export function evaluate(
       );
     else exact("licensing", true, kind, sources);
   }
+  if (isRenewalOffer(product))
+    add(
+      "license_entitlement",
+      true,
+      "UNKNOWN",
+      "RENEWAL_ENTITLEMENT_UNVERIFIED",
+      derived
+        .filter((fact) => fact.key === "kind" && fact.value === "renewal")
+        .map((fact) => fact.source),
+    );
   for (const key of [
     "users",
     "devices",
@@ -566,6 +577,11 @@ export function questions(
   }
   if (allIntents.includes("LICENSE_RENEWAL") && open("edition"))
     planned.push("renewal");
+  if (
+    !effective(f, "licensing") &&
+    candidates.some((item) => isRenewalOffer(item.product))
+  )
+    planned.unshift("licensing");
   if (
     allIntents.includes("PRICE_REQUEST") &&
     open("product") &&

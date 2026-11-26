@@ -15,6 +15,8 @@ import type { Sessions } from "./store.js";
 import { accumulate, turnMetrics } from "./metrics.js";
 import { localIntent } from "./local-intent.js";
 import { skuKey } from "../core/input.js";
+import { product } from "../core/search.js";
+import { isRenewalOffer } from "./licensing.js";
 
 const localActions =
   /^выбираю (?:id[: ]+)?([a-z0-9_-]+(?:\s*,\s*[a-z0-9_-]+){0,2})[.!]?$/iu;
@@ -44,8 +46,12 @@ export class Agent {
   read(id: string, token: string) {
     const row = this.sessions.read(id, token);
     if (
-      row.state.sourceHash &&
-      row.state.sourceHash !== activeSource(this.db).hash
+      (row.state.sourceHash &&
+        row.state.sourceHash !== activeSource(this.db).hash) ||
+      row.state.proposal?.ids.some((offerId) => {
+        const item = product(this.db, offerId);
+        return !item || isRenewalOffer(item);
+      })
     ) {
       row.state = {
         ...row.state,
