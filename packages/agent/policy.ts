@@ -1,0 +1,487 @@
+import { normalize, skuKey } from "../core/input.js";
+import {
+  keys,
+  type Card,
+  type Candidate,
+  type Check,
+  type Fields,
+  type Intent,
+  type Interpretation,
+  type Key,
+  type Question,
+  type Requirements,
+  type State,
+} from "./contracts.js";
+
+export function effective<K extends Key>(
+  fields: Fields,
+  key: K,
+): Requirements[K] | undefined {
+  const fact = fields[key];
+  return fact?.origin === "CLIENT" && fact.value !== null
+    ? fact.value
+    : undefined;
+}
+export function merge(state: State, result: Interpretation) {
+  const fields = { ...state.fields };
+  const newIdentity = (["product", "sku"] as const).find(
+    (key) =>
+      result.set[key] !== undefined &&
+      !result.assumed.includes(key) &&
+      !result.conflicts.includes(key) &&
+      normalize(result.set[key]!) !== normalize(effective(fields, key) ?? ""),
+  );
+  if (newIdentity) {
+    const hadIdentity =
+      effective(fields, "product") || effective(fields, "sku");
+    for (const key of [
+      "product",
+      "sku",
+      "vendor",
+      "category",
+      "edition",
+      "version",
+      "term",
+    ] as const) {
+      if (hadIdentity && result.set[key] === undefined) delete fields[key];
+    }
+  }
+  const assign = <K extends Key>(
+    key: K,
+    value: Requirements[K] | null,
+    origin: NonNullable<Fields[K]>["origin"],
+  ) => {
+    const entry: Fields[K] = { value, origin, turn: state.turn } as Fields[K];
+    Object.assign(fields, { [key]: entry });
+  };
+  for (const key of keys.options) {
+    const previous = fields[key];
+    if (result.clear.includes(key)) delete fields[key];
+    if (result.conflicts.includes(key)) {
+      assign(key, null, "CONFLICT");
+      continue;
+    }
+    if (result.unknown.includes(key) && !effective(fields, key)) {
+      assign(key, null, "UNKNOWN");
+      continue;
+    }
+    const value = result.set[key];
+    if (value === undefined) continue;
+    if (result.assumed.includes(key) && previous?.origin === "CLIENT") continue;
+    assign(key, value, result.assumed.includes(key) ? "ASSUMED" : "CLIENT");
+  }
+  return fields;
+}
+export function catalogCurrency(value: string | undefined) {
+  return value === "RUB" ? "RUR" : value;
+}
+export function agreementBlocked(state: State) {
+  return (
+    Object.values(state.fields).some((f) => f.origin === "CONFLICT") ||
+    state.pending.some((q) =>
+      [
+        "purpose",
+        "required",
+        "licensing",
+        "renewal",
+        "infrastructure",
+        "os",
+        "units",
+        "currency",
+        "budgetScope",
+      ].includes(q.key),
+    )
+  );
+}
+const facetNames = {
+  edition: ["Редакция"],
+  version: ["Версия"],
+  term: ["Срок действия"],
+  os: ["Операционная система", "Совместимые платформы"],
+  deployment: ["Тип развёртывания", "Тип развертывания"],
+  purpose: ["Назначение"],
+  licensing: ["Тип лицензии"],
+  users: ["К-во пользователей до"],
+  devices: ["К-во устройств до"],
+  servers: ["К-во серверов до"],
+} as const;
+export function evaluate(
+  product: Card,
+  fields: Fields,
+  wantsAvailable: boolean,
+): Candidate {
+  const checks: Check[] = [];
+  const facts = (...names: string[]) =>
+    product.evidence.filter(
+      (e) =>
+        e.status === "CONFIRMED" &&
+        names.some((n) => normalize(e.field) === normalize(n)),
+    );
+  const attrib = (...names: string[]) =>
+    facts(...names.map((n) => "param:" + n));
+  function add(
+    key: string,
+    mandatory: boolean,
+    status: Check["status"],
+    reason: string,
+    evidence: Check["evidence"] = [],
+  ) {
+    checks.push({ key, mandatory, status, reason, evidence });
+  }
+  function exact(
+    key: string,
+    mandatory: boolean,
+    value: string,
+    evidence: Check["evidence"],
+    titleHint = false,
+  ) {
+    const match = evidence.filter(
+      (e) =>
+        typeof e.rawValue === "string" &&
+        normalize(e.rawValue) === normalize(value),
+    );
+    if (match.length) {
+      add(key, mandatory, "MATCH", "CATALOG_ATTRIBUTE", match);
+      return;
+    }
+    add(
+      key,
+      mandatory,
+      evidence.length ? "MISMATCH" : "UNKNOWN",
+      titleHint
+        ? "TITLE_HINT_ONLY"
+        : evidence.length
+          ? "DIFFERENT_CATALOG_VALUE"
+          : "MISSING_CATALOG_ATTRIBUTE",
+      evidence.length ? evidence : titleHint ? facts("name") : [],
+    );
+  }
+  const sku = effective(fields, "sku");
+  if (sku)
+    add(
+      "sku",
+      true,
+      product.sku && skuKey(product.sku) === skuKey(sku) ? "MATCH" : "MISMATCH",
+      "EXACT_SKU",
+      facts("vendorCode"),
+    );
+  const vendor = effective(fields, "vendor");
+  if (vendor)
+    add(
+      "vendor",
+      true,
+      !product.vendor
+        ? "UNKNOWN"
+        : normalize(product.vendor) === normalize(vendor)
+          ? "MATCH"
+          : "MISMATCH",
+      "CATALOG_VENDOR",
+      facts("vendor"),
+    );
+  const title = effective(fields, "product");
+  if (title && !sku) {
+    const words = normalize(title).split(" ").filter(Boolean);
+    const hit =
+      words.length > 0 &&
+      words.every((w) =>
+        (" " + normalize(product.name) + " ").includes(" " + w + " "),
+      );
+    add(
+      "product",
+      true,
+      hit ? "MATCH" : "UNKNOWN",
+      hit ? "CATALOG_TITLE" : "SEARCH_HIT_ONLY",
+      facts("name"),
+    );
+  }
+  const cat = effective(fields, "category");
+  if (cat)
+    add(
+      "category",
+      true,
+      cat === product.categoryId || cat === product.groupId
+        ? "MATCH"
+        : "UNKNOWN",
+      "CATALOG_CATEGORY",
+      facts("categoryId", "group_id"),
+    );
+  for (const key of [
+    "edition",
+    "version",
+    "term",
+    "os",
+    "deployment",
+    "purpose",
+  ] as const) {
+    const value = effective(fields, key);
+    if (value)
+      exact(
+        key,
+        true,
+        value,
+        attrib(...facetNames[key]),
+        normalize(product.name).includes(normalize(value)),
+      );
+  }
+  const infrastructure = effective(fields, "infrastructure");
+  if (infrastructure)
+    exact(
+      "infrastructure",
+      true,
+      infrastructure,
+      attrib("Инфраструктура", "Совместимые платформы"),
+    );
+  const license = effective(fields, "licensing");
+  if (license) {
+    const sources = attrib(...facetNames.licensing);
+    const kind = {
+      renewal: "Продление",
+      new: "Полная версия",
+      upgrade: "Обновление",
+    }[license];
+    if (
+      license === "new" &&
+      sources.length &&
+      sources.every((e) => normalize(String(e.rawValue)) === "подписка")
+    )
+      add(
+        "licensing",
+        true,
+        "UNKNOWN",
+        "SUBSCRIPTION_PURCHASE_TYPE_UNVERIFIED",
+        sources,
+      );
+    else exact("licensing", true, kind, sources);
+  }
+  for (const key of ["users", "devices", "servers"] as const) {
+    const value = effective(fields, key);
+    if (value === undefined) continue;
+    const sources = attrib(...facetNames[key]).filter(
+      (e) =>
+        typeof e.rawValue === "string" && /^\d+$/.test(e.rawValue) && !e.unit,
+    );
+    add(
+      key,
+      true,
+      sources.length
+        ? sources.some((e) => Number(e.rawValue) >= value)
+          ? "MATCH"
+          : "MISMATCH"
+        : "UNKNOWN",
+      sources.length ? "CAPACITY_LIMIT" : "CAPACITY_UNVERIFIED",
+      sources,
+    );
+  }
+  if (effective(fields, "employees"))
+    add(
+      "employees",
+      false,
+      "NOT_APPLICABLE",
+      "EMPLOYEES_ARE_NOT_LICENSE_UNITS",
+    );
+  if (effective(fields, "units") || effective(fields, "unitType"))
+    add("units", true, "UNKNOWN", "LICENSING_RULE_UNVERIFIED");
+  const budget = effective(fields, "budgetMinor");
+  if (budget !== undefined) {
+    const currency = catalogCurrency(effective(fields, "currency"));
+    const scope = effective(fields, "budgetScope");
+    const known = Boolean(
+      currency &&
+      product.priceStatus === "LISTED" &&
+      product.currency === currency,
+    );
+    const state =
+      known && product.priceMinor! > budget
+        ? "MISMATCH"
+        : known && scope === "unit"
+          ? "MATCH"
+          : "UNKNOWN";
+    add(
+      "budgetMinor",
+      true,
+      state,
+      known
+        ? scope === "unit"
+          ? "UNIT_PRICE"
+          : "TOTAL_UNVERIFIED"
+        : "MISSING_PRICE_OR_COMPARABLE_CURRENCY",
+      facts("price", "currencyId"),
+    );
+  }
+  for (const key of ["required", "preferred"] as const) {
+    for (const f of effective(fields, key) ?? [])
+      exact(key + ":" + f.name, key === "required", f.value, attrib(f.name));
+  }
+  for (const denied of effective(fields, "excluded") ?? []) {
+    const text = normalize(denied);
+    if (
+      text &&
+      (product.id === denied ||
+        product.sku === denied ||
+        (" " + normalize(product.name) + " ").includes(" " + text + " "))
+    )
+      add(
+        "excluded",
+        true,
+        "MISMATCH",
+        "CLIENT_EXCLUSION",
+        facts("name", "vendorCode"),
+      );
+  }
+  add(
+    "available",
+    wantsAvailable,
+    product.available === null
+      ? "UNKNOWN"
+      : product.available
+        ? "MATCH"
+        : "MISMATCH",
+    "FEED_AVAILABILITY",
+    facts("available"),
+  );
+  return {
+    product,
+    checks,
+    status: checks.some((c) => c.mandatory && c.status === "MISMATCH")
+      ? "MISMATCH"
+      : checks.some((c) => c.mandatory && c.status === "UNKNOWN")
+        ? "UNKNOWN"
+        : "MATCH",
+  };
+}
+const questionTable: Record<string, [string, string]> = {
+  product: [
+    "Как называется продукт или линейка? Если есть артикул, укажите его.",
+    "По одному производителю нельзя выбрать конкретное предложение.",
+  ],
+  purpose: [
+    "Какую задачу должен решать продукт?",
+    "Это определяет направление поиска.",
+  ],
+  os: [
+    "Какая платформа или ОС используется? Если версия неизвестна, достаточно названия.",
+    "От платформы зависит совместимость.",
+  ],
+  infrastructure: [
+    "Какая почтовая система или инфраструктура используется?",
+    "По её названию можно проверить совместимость.",
+  ],
+  required: [
+    "Какие функции обязательны? Например, защита почтового сервера или файловых рабочих станций.",
+    "Обязательные функции влияют на состав решения.",
+  ],
+  licensing: [
+    "Уточните тип покупки: новая лицензия, продление или обновление?",
+    "Каждому типу могут соответствовать разные позиции.",
+  ],
+  renewal: [
+    "Какой продукт и редакция указаны в действующей лицензии?",
+    "Фид показывает тип предложения. Право на продление проверяется отдельно.",
+  ],
+  units: [
+    "Что будет лицензироваться и в каком количестве: пользователи, устройства, серверы или другие единицы?",
+    "Количество сотрудников и объём лицензий могут различаться.",
+  ],
+  budgetScope: [
+    "Бюджет указан на одну позицию или на всю закупку?",
+    "Стоимость позиции и итоговая сумма проверяются отдельно.",
+  ],
+  currency: [
+    "В какой валюте указан бюджет?",
+    "Фильтр цены применяется только в сопоставимой валюте.",
+  ],
+  edition: [
+    "Какая редакция нужна? Можно указать ID карточки из вариантов.",
+    "Редакция закрепляет конкретное предложение.",
+  ],
+  term: ["Какой срок лицензии нужен?", "Срок влияет на выбор варианта."],
+  alternative: [
+    "Можете проверить написание или прислать точный артикул?",
+    "В проверенной выборке совпадений нет.",
+  ],
+};
+export function questions(
+  state: State,
+  candidates: Candidate[],
+  allIntents: Intent[],
+): Question[] {
+  const f = state.fields;
+  const open = (key: Key) => !effective(f, key) && f[key]?.origin !== "UNKNOWN";
+  const planned: string[] = [];
+  for (const k of keys.options)
+    if (f[k]?.origin === "CONFLICT") planned.push("conflict:" + k);
+  const recommend = allIntents.includes("PRODUCT_RECOMMENDATION");
+  if (recommend && !effective(f, "product") && !effective(f, "sku")) {
+    if (open("purpose")) planned.push("purpose");
+    else {
+      if (open("os") && open("infrastructure"))
+        planned.push(
+          /почт/i.test(effective(f, "purpose") ?? "") ? "infrastructure" : "os",
+        );
+      if (open("required")) planned.push("required");
+      if (
+        (open("units") &&
+          !effective(f, "users") &&
+          !effective(f, "devices") &&
+          !effective(f, "servers") &&
+          effective(f, "employees")) ||
+        (effective(f, "units") && open("unitType"))
+      )
+        planned.push("units");
+    }
+  }
+  if (allIntents.includes("LICENSE_RENEWAL") && open("edition"))
+    planned.push("renewal");
+  if (
+    allIntents.includes("PRICE_REQUEST") &&
+    open("product") &&
+    !effective(f, "sku") &&
+    candidates.length > 1
+  )
+    planned.push("product");
+  if (effective(f, "budgetMinor") && open("currency")) planned.push("currency");
+  if (effective(f, "budgetMinor") && open("budgetScope"))
+    planned.push("budgetScope");
+  if (
+    (effective(f, "product") || effective(f, "sku")) &&
+    candidates.length > 1 &&
+    !allIntents.includes("PRODUCT_COMPARISON")
+  ) {
+    const termValues = new Set(
+      candidates.flatMap((c) =>
+        c.product.evidence
+          .filter(
+            (e) =>
+              e.field === "param:Срок действия" && e.status === "CONFIRMED",
+          )
+          .map((e) => e.rawValue),
+      ),
+    );
+    if (termValues.size > 1 && open("term")) planned.push("term");
+    if (
+      open("edition") &&
+      new Set(candidates.map((c) => c.product.name)).size > 1
+    )
+      planned.push("edition");
+  }
+  if (
+    candidates.length === 0 &&
+    !recommend &&
+    (effective(f, "product") || effective(f, "sku"))
+  )
+    planned.push("alternative");
+  return [...new Set(planned)]
+    .filter((k) => !state.asked.includes(k))
+    .slice(0, 3)
+    .map((key) => {
+      const fallback: [string, string] =
+        key === "conflict:licensing"
+          ? questionTable.licensing!
+          : [
+              "В требованиях есть два несовместимых значения. Какой вариант считать действующим?",
+              "До уточнения нельзя выбрать предложение уверенно.",
+            ];
+      const [text, reason] = questionTable[key] ?? fallback;
+      return { key, text, reason };
+    });
+}

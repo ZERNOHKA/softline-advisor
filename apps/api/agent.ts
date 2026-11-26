@@ -1,0 +1,83 @@
+import express, {
+  type Response,
+  type Request,
+  type ErrorRequestHandler,
+} from "express";
+import { z } from "zod";
+import type { Agent } from "../../packages/agent/core.js";
+import { messageInput } from "../../packages/agent/contracts.js";
+import { AgentError } from "../../packages/agent/provider.js";
+
+const sessionId = z.uuid();
+function credentials(req: Request) {
+  const token = req
+    .get("authorization")
+    ?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
+  if (!token) throw new AgentError("SESSION_NOT_FOUND", 404);
+  return [sessionId.parse(req.params.id), token] as const;
+}
+function body(res: Response, state: unknown) {
+  res.json({ state });
+}
+
+export function agentRoutes(agent: Agent, traceEnabled: boolean) {
+  const router = express.Router();
+  router.use((_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  });
+  router.use(express.json({ limit: "20kb", strict: true }));
+  router.get("/status", (_req, res) =>
+    res.json({
+      status: agent.provider ? "READY" : "LLM_NOT_CONFIGURED",
+      mode: agent.provider?.mode ?? "disabled",
+      diagnostics: traceEnabled,
+    }),
+  );
+  router.post("/sessions", (_req, res) => {
+    res.status(201).json(agent.sessions.create());
+  });
+  router.get("/sessions/:id", (req, res) =>
+    body(res, agent.read(...credentials(req)).state),
+  );
+  router.post("/sessions/:id/messages", async (req, res) => {
+    const input = messageInput.parse(req.body);
+    res.json(await agent.send(...credentials(req), input));
+  });
+  router.get("/sessions/:id/trace", (req, res) => {
+    if (!traceEnabled) {
+      res.status(404).json({ error: "route_not_found" });
+      return;
+    }
+    const { trace } = agent.sessions.read(...credentials(req));
+    res.json({ events: trace });
+  });
+  router.post("/sessions/:id/reset", (req, res) =>
+    body(res, agent.sessions.reset(...credentials(req))),
+  );
+  const errors: ErrorRequestHandler = (err, _req, res, next) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    if (err instanceof AgentError) {
+      res.status(err.status).json({ error: err.code });
+      return;
+    }
+    if (
+      err instanceof z.ZodError ||
+      err instanceof URIError ||
+      (err instanceof SyntaxError && "status" in err)
+    ) {
+      res.status(400).json({ error: "invalid_request" });
+      return;
+    }
+    if (err?.status === 413) {
+      res.status(413).json({ error: "request_too_large" });
+      return;
+    }
+    res.status(500).json({ error: "agent_error" });
+  };
+  router.use(errors);
+  return router;
+}

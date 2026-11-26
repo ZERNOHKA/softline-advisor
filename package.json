@@ -1,0 +1,35 @@
+{
+  "name": "softline-advisor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "format:check": "prettier --check apps packages scripts/*.ts tests/*.ts *.json *.mjs",
+    "format": "prettier --write apps packages scripts/*.ts tests/*.ts *.json *.mjs",
+    "start": "node --env-file-if-exists=.env dist/apps/api/main.js",
+    "agent": "node --env-file-if-exists=.env dist/scripts/agent-cli.js",
+    "test": "npm run build && node --test dist/tests/*.test.js && python -m unittest discover -s tests -p test_*.py",
+    "import": "python scripts/import_catalog.py",
+    "audit": "python scripts/audit.py",
+    "verify": "python scripts/verify.py",
+    "bench": "node --env-file-if-exists=.env dist/scripts/bench.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "eslint": "^9.0.0",
+    "prettier": "^3.6.0",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.45.0"
+  }
+}
