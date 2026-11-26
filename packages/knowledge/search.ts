@@ -93,16 +93,41 @@ export function searchKnowledge(
       return { status: "UNAVAILABLE", documents: [] };
     if (!db.prepare("SELECT 1 FROM knowledge_active LIMIT 1").get())
       return { status: "NO_VERIFIED_CORPUS", documents: [] };
-    const tokens = queryTokens(query);
+    const request = knowledgeRequest(query);
+    const anchors: Record<Topic, string> = {
+      payment: "оплата",
+      delivery: "доставка",
+      order: "заказ",
+      billing: "закрывающие",
+      activation: "активация",
+      renewal: "продление",
+      support: "техподдержка",
+      licensing: "лицензирование",
+    };
+    const tokens = [
+      ...new Set([
+        ...request.topics.map((t) => anchors[t]),
+        ...queryTokens(query),
+      ]),
+    ];
     if (!tokens.length) return { status: "NO_MATCH", documents: [] };
     const match = tokens
       .map((x) => '"' + x + '"' + (x.length >= 4 ? "*" : ""))
       .join(" OR ");
+    const scoped = request.topics.length > 0;
+    const topicRank = scoped
+      ? "CASE WHEN s.scope=? AND c.topic IN (" +
+        request.topics.map(() => "?").join(",") +
+        ") THEN 0 ELSE 1 END,"
+      : "";
     const rows = db
       .prepare(
-        "SELECT s.id AS documentId,c.id AS chunkId,v.id AS versionId,v.title,c.heading,c.body AS text,s.url,coalesce(v.observed_at,v.received_at) AS observedAt,v.published_at AS publishedAt,v.body_hash AS bodyHash,s.scope,c.topic,v.origin,c.claim_key AS claimKey,c.claim_value AS claimValue,bm25(knowledge_fts,5,1,5,3,2,2) AS rank FROM knowledge_fts JOIN knowledge_chunks c ON c.rowid=knowledge_fts.rowid JOIN knowledge_active a ON a.version_id=c.version_id JOIN knowledge_versions v ON v.id=c.version_id JOIN knowledge_sources s ON s.id=v.source_id WHERE knowledge_fts MATCH ? AND s.status='AVAILABLE' ORDER BY rank,c.id LIMIT 24",
+        "SELECT s.id AS documentId,c.id AS chunkId,v.id AS versionId,v.title,c.heading,c.body AS text,s.url,coalesce(v.observed_at,v.received_at) AS observedAt,v.published_at AS publishedAt,v.body_hash AS bodyHash,s.scope,c.topic,v.origin,c.claim_key AS claimKey,c.claim_value AS claimValue,bm25(knowledge_fts,5,1,5,3,2,2) AS rank FROM knowledge_fts JOIN knowledge_chunks c ON c.rowid=knowledge_fts.rowid JOIN knowledge_active a ON a.version_id=c.version_id JOIN knowledge_versions v ON v.id=c.version_id JOIN knowledge_sources s ON s.id=v.source_id WHERE knowledge_fts MATCH ? AND s.status='AVAILABLE'" +
+          " ORDER BY " +
+          topicRank +
+          "rank,c.id LIMIT 24",
       )
-      .all(match);
+      .all(match, ...(scoped ? [request.scope, ...request.topics] : []));
     const seen = new Set<string>(),
       documents: KnowledgeHit[] = [];
     for (const row of rows) {

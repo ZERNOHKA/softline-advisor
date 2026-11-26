@@ -82,7 +82,7 @@ export function product(db: DatabaseSync, id: string) {
     salesNotes: f.sales_notes ?? null,
   };
 }
-function filters(s: Search, bind: Bind) {
+function filters(s: Search, bind: Bind, minUsers?: number) {
   const where: string[] = [];
   function add(sql: string, ...args: Bind) {
     where.push(sql);
@@ -107,6 +107,12 @@ function filters(s: Search, bind: Bind) {
     add("o.price_minor>0");
   if (s.minPrice !== undefined) add("o.price_minor>=?", s.minPrice);
   if (s.maxPrice !== undefined) add("o.price_minor<=?", s.maxPrice);
+  if (minUsers !== undefined)
+    add(
+      "o.seq IN (SELECT a.offer_seq FROM attribute_values k JOIN offer_attributes a ON a.value_id=k.id WHERE k.name_norm=? AND k.value_norm GLOB '[0-9]*' AND k.value_norm NOT GLOB '*[^0-9]*' AND CAST(k.value_norm AS INTEGER)>=? AND (a.unit IS NULL OR a.unit IN ('шт','шт.')))",
+      "к во пользователей до",
+      minUsers,
+    );
   for (const [key, value] of s.attr ?? [])
     add(
       "o.seq IN (SELECT a.offer_seq FROM attribute_values k JOIN offer_attributes a ON a.value_id=k.id WHERE k.name_norm=? AND k.value_norm=?)",
@@ -115,12 +121,18 @@ function filters(s: Search, bind: Bind) {
     );
   return where.length ? " WHERE " + where.join(" AND ") : "";
 }
-function find(db: DatabaseSync, s: Search, query: string | undefined) {
+function find(
+  db: DatabaseSync,
+  s: Search,
+  query: string | undefined,
+  minUsers?: number,
+) {
   const bind: Bind = [];
   let cte = "",
     hits = "",
     order = "o.id",
     tier = "";
+  const sortParams: Bind = [];
   if (query) {
     const normalized = normalize(query);
     const words = [...new Set(normalized.split(" "))].map(
@@ -144,7 +156,9 @@ function find(db: DatabaseSync, s: Search, query: string | undefined) {
       all,
     );
     hits = " JOIN best b ON b.seq=o.seq ";
-    order = "b.tier,b.score,o.id";
+    order =
+      "b.tier,CASE WHEN instr(' '||o.name_norm||' ',?)>0 THEN 0 ELSE 1 END,b.score,o.id";
+    sortParams.push(" " + normalized + " ");
     tier = ",b.tier AS rankTier";
   }
   const sql =
@@ -155,13 +169,18 @@ function find(db: DatabaseSync, s: Search, query: string | undefined) {
     " FROM offers o " +
     hits +
     joins +
-    filters(s, bind) +
+    filters(s, bind, minUsers) +
     " ORDER BY " +
     order +
     " LIMIT ? OFFSET ?";
   return db
     .prepare(sql)
-    .all(...bind, s.limit + 1, (s.page - 1) * s.limit) as unknown as Offer[];
+    .all(
+      ...bind,
+      ...sortParams,
+      s.limit + 1,
+      (s.page - 1) * s.limit,
+    ) as unknown as Offer[];
 }
 
 function oneEdit(a: string, b: string) {
@@ -190,7 +209,9 @@ function corrected(db: DatabaseSync, query: string) {
     Object.hasOwn(aliases, w) ? aliases[w]! : w,
   );
   if (expanded.join(" ") !== words.join(" ")) return expanded.join(" ");
-  if (words.length > 8 || /\d/u.test(query)) return null;
+  // Keep single-token identifier-like queries strict. Digits in product names are editions.
+  if (words.length > 8 || (/\d/u.test(query) && !/\s/u.test(query.trim())))
+    return null;
   const known = db.prepare("SELECT 1 FROM search_terms WHERE term=?");
   for (const [i, word] of words.entries()) {
     if (!/^\p{L}{4,40}$/u.test(word) || known.get(word)) continue;
@@ -208,20 +229,22 @@ function corrected(db: DatabaseSync, query: string) {
   }
   return null;
 }
-export function search(db: DatabaseSync, s: Search) {
+export function search(db: DatabaseSync, s: Search, minUsers?: number) {
   let appliedQuery = s.q,
-    rows = find(db, s, s.q);
+    rows = find(db, s, s.q, minUsers);
   if (
     s.q &&
     !rows.length &&
-    (s.page === 1 || !find(db, { ...s, page: 1, limit: 1 }, s.q).length)
+    (s.page === 1 ||
+      !find(db, { ...s, page: 1, limit: 1 }, s.q, minUsers).length)
   ) {
     const candidate = corrected(db, s.q);
     if (candidate) {
-      const retry = find(db, s, candidate);
+      const retry = find(db, s, candidate, minUsers);
       if (
         retry.length ||
-        (s.page > 1 && find(db, { ...s, page: 1, limit: 1 }, candidate).length)
+        (s.page > 1 &&
+          find(db, { ...s, page: 1, limit: 1 }, candidate, minUsers).length)
       ) {
         rows = retry;
         appliedQuery = candidate;

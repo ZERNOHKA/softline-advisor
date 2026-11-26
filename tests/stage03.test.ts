@@ -61,6 +61,69 @@ function caseAgent(script: Script, knowledge = kb) {
     close: () => sessions.close(),
   };
 }
+test("same-turn explicit offer IDs authorize direct comparison", async () => {
+  const f = caseAgent(() => ({
+    primary: "PRODUCT_COMPARISON",
+    tools: [{ tool: "compare_products", args: { ids: ["52446", "52447"] } }],
+  }));
+  try {
+    const { reply } = await f.send(
+      "Сравните карточки ID 52446 и ID 52447 по цене.",
+    );
+    assert.deepEqual(reply.comparison?.offerIds, ["52446", "52447"]);
+  } finally {
+    f.close();
+  }
+});
+test("knowledge prioritizes both requested topics before unrelated scope", async () => {
+  const f = caseAgent(() => ({
+    primary: "PURCHASE_CONDITIONS",
+    secondary: ["PRODUCT_QUESTION"],
+  }));
+  try {
+    const { reply } = await f.send(
+      "Как юридическому лицу оплатить заказ и как доставят электронную лицензию в Softline Store?",
+    );
+    assert.deepEqual(reply.knowledge?.confirmed.map((k) => k.topic).sort(), [
+      "delivery",
+      "payment",
+    ]);
+    assert.equal(reply.resolution?.status, "FULL");
+    assert.equal(reply.handoff, null);
+  } finally {
+    f.close();
+  }
+});
+test("digital fulfilment vocabulary preserves the available in-budget Windows edition", async () => {
+  const f = caseAgent(() => ({
+    primary: "PRODUCT_RECOMMENDATION",
+    secondary: ["PRICE_REQUEST"],
+    set: {
+      product: "Windows 11",
+      fulfilment: "электронный ключ",
+      unitType: "license",
+      budgetMinor: 2500000,
+      currency: "RUB",
+      budgetScope: "unit",
+    },
+    tools: [find("Windows 11")],
+  }));
+  try {
+    const { reply } = await f.send(
+      "Нужен электронный ключ Windows 11 до 25 тысяч рублей за штуку.",
+    );
+    assert.ok(reply.products.some((p) => p.id === "380389"));
+    assert.ok(
+      reply.evaluations.some(
+        (e) =>
+          e.product.id === "380389" &&
+          e.checks.some((c) => c.key === "fulfilment" && c.status === "MATCH"),
+      ),
+    );
+  } finally {
+    f.close();
+  }
+});
 test("индексированные сведения об оплате устраняют необоснованную эскалацию", async () => {
   const plan = () => ({ primary: "PURCHASE_CONDITIONS" });
   const prompt = "Как юрлицу оплатить заказ в Softline Store?";

@@ -146,6 +146,7 @@ function define<I, O>(
 const limit = z.number().int().min(1).max(12).default(8);
 const searchArgs = z.strictObject({
   q: short.optional(),
+  minUsers: quantity.optional(),
   sku: short.optional(),
   vendor: short.optional(),
   category: id.optional(),
@@ -323,12 +324,17 @@ const registry = {
           : { maxPrice: dollars(a.maxPriceMinor), currency: a.currency }),
       });
       const expanded = a.q && expandQuery(a.q);
-      const alternative = expanded
-        ? search(c.db, { ...parsed, q: expanded })
-        : null;
-      const result = alternative?.items.length
-        ? alternative
-        : search(c.db, parsed);
+      const query = expanded ? { ...parsed, q: expanded } : parsed;
+      const capacity =
+        a.minUsers === undefined ? null : search(c.db, query, a.minUsers);
+      const result = capacity?.items.length
+        ? capacity
+        : (() => {
+            const alternative = expanded ? search(c.db, query) : null;
+            return alternative?.items.length
+              ? alternative
+              : search(c.db, parsed);
+          })();
       return {
         products: result.items.map((p) => fromRow(c.db, p, c.source)),
         appliedQuery: result.appliedQuery,

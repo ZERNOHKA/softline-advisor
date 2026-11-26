@@ -120,6 +120,9 @@ export function decide(
         throw new AgentError("OFFER_NOT_QUOTE_ELIGIBLE", 409);
       if (action.type === "select") {
         state.quote = null;
+        state.pending = state.pending.filter(
+          (q) => !["term", "edition", "alternative"].includes(q.key),
+        );
         state.proposal = {
           id: randomUUID(),
           ids: action.offerIds,
@@ -229,6 +232,7 @@ export function decide(
       const result = tools.run("search_products", {
         q,
         sku,
+        minUsers: effective(state.fields, "users"),
         vendor,
         category: categoryId,
         limit: cap,
@@ -249,6 +253,26 @@ export function decide(
       });
     };
     const wantsProducts = intents.some((i) => retrievalIntents.includes(i));
+    const explicitIds = new Set<string>();
+    if (wantsProducts && !sku && !alternativeMode && !requestedNeeds) {
+      const references = [
+        ...new Set(
+          [
+            ...rawText.matchAll(
+              /(?:\bid|идентификатор|предложени[ея]|карточк[аиу])\s*(?:с\s+)?(?:id\s*)?[:№#]?\s*(\d{1,10})(?!\d)/giu,
+            ),
+          ].map((m) => m[1]!),
+        ),
+      ].slice(0, 3);
+      for (const id of references) {
+        allowedIds.add(id);
+        const p = tools.run("get_product", { id });
+        if (p) {
+          explicitIds.add(id);
+          add(p);
+        }
+      }
+    }
     if (sku && wantsProducts && !alternativeMode && !requestedNeeds)
       lookup(undefined, 12);
     if (requestedNeeds) {
@@ -331,7 +355,13 @@ export function decide(
     for (const call of plan.tools) {
       switch (call.tool) {
         case "search_products":
-          if (!sku && wantsProducts && !requestedNeeds && !alternativeMode)
+          if (
+            !sku &&
+            wantsProducts &&
+            !requestedNeeds &&
+            !alternativeMode &&
+            !explicitIds.size
+          )
             lookup(
               call.args.q ?? product ?? effective(state.fields, "purpose"),
               comparable ? 3 : recommend ? 3 : 8,
@@ -368,6 +398,7 @@ export function decide(
             break;
           }
           if (call.tool === "get_product") {
+            if (eligible.some((p) => p.id === call.args.id)) break;
             const result = tools.run("get_product", call.args);
             if (result) add(result);
           } else
@@ -383,6 +414,7 @@ export function decide(
           ) {
             comparison = tools.run("compare_products", call.args);
             for (const id of call.args.ids) {
+              if (eligible.some((p) => p.id === id)) continue;
               const p = tools.run("get_product", { id });
               if (p) add(p);
             }
@@ -403,6 +435,17 @@ export function decide(
     ) {
       lookup(product ?? effective(state.fields, "purpose"));
     }
+    if (
+      wantsProducts &&
+      searched &&
+      !eligible.length &&
+      !sku &&
+      !alternativeMode &&
+      !requestedNeeds &&
+      product &&
+      normalize(product) !== normalize(appliedQuery ?? "")
+    )
+      lookup(product);
     if (
       recommend &&
       !eligible.length &&

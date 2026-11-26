@@ -27,6 +27,30 @@ async function get(path: string, status = 200) {
 }
 const lookup = (q: string, rest: Record<string, string> = {}) =>
   search(db, searchInput.parse({ q, ...rest }));
+test("title phrase beats feature mentions and typos near edition numbers are corrected", () => {
+  assert.equal(lookup("Windows 11 Pro").items[0]?.id, "380385");
+  const typo = lookup("Micorsoft Windows 11 Pro");
+  assert.equal(typo.appliedQuery, "microsoft windows 11 pro");
+  assert.equal(typo.items[0]?.id, "380385");
+  assert.equal(lookup("300447986").appliedQuery, "300447986");
+});
+test("structured minimum users can retrieve matching variants ahead of unrelated modules", () => {
+  const input = searchInput.parse({ q: "электронный архив ЭТЛАС", limit: "3" });
+  assert.ok(
+    search(db, input, 50).items.some((p) =>
+      ["340999", "341001"].includes(p.id),
+    ),
+  );
+  const higher = search(db, input, 100);
+  assert.ok(higher.items.length);
+  assert.ok(
+    higher.items.every((p) =>
+      p.attributes.some(
+        (a) => a.name === "К-во пользователей до" && Number(a.value) >= 100,
+      ),
+    ),
+  );
+});
 test("public health and snapshot statistics", async () => {
   assert.equal((await get("health")).status, "ok");
   const s = await get("catalog/stats");

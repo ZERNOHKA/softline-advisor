@@ -153,12 +153,24 @@ export function evaluate(
     evidence: Check["evidence"],
     titleHint = false,
   ) {
+    const channel = (s: string) => {
+      const value = normalize(s);
+      if (
+        /^(?:электронн\p{L}*(?: (?:ключ|лицензия|поставка|доставка|формат))?|electronic(?: key| delivery)?|digital(?: key| delivery)?)$/u.test(
+          value,
+        )
+      )
+        return "electronic";
+      return value;
+    };
     const normal =
       key === "term"
         ? (s: string) => termValue(s) ?? normalize(s)
         : key === "licensing"
           ? kindValue
-          : normalize;
+          : key === "fulfilment"
+            ? channel
+            : normalize;
     const conflict = licenseConflict(
       derived,
       key === "licensing" ? "kind" : (key as LicenseKey),
@@ -453,7 +465,7 @@ const questionTable: Record<string, [string, string]> = {
     "По её названию можно проверить совместимость.",
   ],
   required: [
-    "Какие функции обязательны? Например, защита почтового сервера или файловых рабочих станций.",
+    "Какие функции обязательны для вашей задачи?",
     "Обязательные функции влияют на состав решения.",
   ],
   licensing: [

@@ -33,6 +33,7 @@ export function evaluateReply(
       p.priceMinor === card.priceMinor &&
       p.currency === card.currency &&
       p.available === card.available &&
+      isDeepStrictEqual(p.attributes?.slice(0, 120), card.attributes) &&
       p.sku === card.sku
     );
   });

@@ -22,5 +22,10 @@ export function expandQuery(query: string) {
   let expanded = normalized;
   for (const [pattern, replacement] of aliases)
     expanded = expanded.replace(pattern, replacement);
+  expanded = expanded.replace(
+    /(\bwindows\s+\d+\s+)(про|профессиональн\p{L}*|домашн\p{L}*|хоум)(?= |$)/gu,
+    (_whole, prefix: string, edition: string) =>
+      prefix + (/^(?:домашн|хоум)/u.test(edition) ? "home" : "pro"),
+  );
   return expanded === normalized ? null : expanded.trim();
 }

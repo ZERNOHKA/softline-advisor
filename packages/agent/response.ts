@@ -178,12 +178,6 @@ export function compose(state: State, content: Content): Response {
             : content.confirmed?.length
               ? "Найдены подтверждённые сведения в справке."
               : "В проверенной выдаче нет подтверждённых подходящих предложений.";
-  const correction =
-    content.appliedQuery &&
-    !state.fields.sku &&
-    !products.some((p) => p.rankTier === 1)
-      ? " Поисковый запрос указан в appliedQuery."
-      : "";
   const canSelect =
     products.some(
       (p) =>
@@ -197,7 +191,6 @@ export function compose(state: State, content: Content): Response {
   return {
     text:
       intro +
-      correction +
       (content.confirmed?.length
         ? "\n\n" + content.confirmed.map((h) => h.text).join("\n\n")
         : ""),

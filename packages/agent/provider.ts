@@ -1,7 +1,10 @@
 import { z } from "zod";
+import { RequestSlots, retryAfter, waitForRetry } from "./request-budget.js";
 import { normalize } from "../core/input.js";
 import {
   interpretation,
+  intents,
+  keys,
   type Interpretation,
   type State,
 } from "./contracts.js";
@@ -31,7 +34,7 @@ export function redact(value: string) {
       /(?<![\p{L}\d-])(?:\+7|8)\s*\(?\d{3}\)?[\s-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}(?![\p{L}\d-])/gu,
       "[телефон]",
     )
-    .replace(/\b(?:sk-|sk_)[A-Za-z0-9_-]{12,}\b/g, "[секрет]")
+    .replace(/\b(?:sk-|sk_|hms-)[A-Za-z0-9_-]{12,}\b/g, "[секрет]")
     .replace(/https?:\/\/\S+/gi, "[ссылка]");
 }
 const system = [
@@ -57,18 +60,28 @@ function safeGeneratedData(value: unknown): boolean {
     return Object.values(value).every(safeGeneratedData);
   return true;
 }
-const jsonSchema = JSON.stringify(
-  z.toJSONSchema(interpretation, { io: "input" }),
-);
+const contract = [
+  'Объект: {"primary":"INTENT","secondary":["INTENT"],"set":{},"clear":[],"unknown":[],"conflicts":[],"assumed":[],"tools":[{"tool":"имя","args":{}}],"wording":"direct"}. Только primary обязательно. Без других ключей или Markdown.',
+  "INTENT: " + intents.options.join(", "),
+  "Ключи полей: " +
+    keys.options.join(", ") +
+    ". В set числа users, employees, devices, servers, cores, objects, units и budgetMinor целые; budgetScope unit/total; licensing new/renewal/upgrade/expansion; alternative и russianRegistry только true; required/preferred массивы {name,value}; needs массив из 2–3 {purpose,query,required}. Остальные значения — строки, excluded — список строк. В clear/unknown/conflicts/assumed — только имена полей.",
+  "Вызовы: search_products {q}, search_categories {q}, search_vendors {q}, search_knowledge {q}, get_product {id}, get_product_variants {id}, compare_products {ids}. q содержит название семейства и значимые слова редакции; число пользователей и бюджет указывай в set. Артикул указывай как sku. ID карточки — строка, только в аргументах инструмента. В ids допускается до трёх разных ID. При отсутствии подходящего инструмента оставь tools пустым.",
+].join("\n");
 const reply = z.object({
   choices: z
     .array(
       z.object({
-        message: z.object({ content: z.string().min(1).max(16000) }),
+        message: z.object({
+          content: z.string().max(16000).nullable().optional(),
+          tool_calls: z.array(z.unknown()).optional(),
+        }),
         finish_reason: z.string().nullable().optional(),
       }),
     )
     .min(1),
+});
+const usageReply = z.object({
   usage: z
     .object({
       prompt_tokens: z.number().int().nonnegative(),
@@ -76,6 +89,25 @@ const reply = z.object({
     })
     .optional(),
 });
+function contentReply(body: unknown) {
+  const result = reply.safeParse(body);
+  if (!result.success) throw new AgentError("LLM_INVALID_RESPONSE", 502);
+  const choice = result.data.choices[0]!;
+  if (choice.finish_reason === "length")
+    throw new AgentError("LLM_OUTPUT_LIMIT", 502);
+  if (choice.message.tool_calls?.length)
+    throw new AgentError("LLM_UNEXPECTED_TOOL_CALL", 502);
+  if (!choice.message.content?.trim())
+    throw new AgentError("LLM_EMPTY_CONTENT", 502);
+  return choice.message.content;
+}
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new AgentError("LLM_INVALID_JSON", 502);
+  }
+}
 const config = z.object({
   AGENT_LLM_BASE_URL: z.url().default("https://api.openai.com/v1"),
   AGENT_LLM_API_KEY: z.string().trim().min(1),
@@ -93,7 +125,17 @@ const config = z.object({
     .max(4096)
     .default(1400),
   AGENT_LLM_RETRIES: z.coerce.number().int().min(0).max(2).default(1),
+  AGENT_LLM_CONCURRENCY: z.coerce.number().int().min(1).max(5).default(5),
+  AGENT_LLM_TOTAL_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(100)
+    .max(90000)
+    .default(35000),
   AGENT_LLM_JSON_MODE: z.enum(["plain", "json"]).default("plain"),
+  AGENT_LLM_THINKING: z
+    .enum(["default", "enabled", "disabled"])
+    .default("default"),
   AGENT_LLM_TOKEN_FIELD: z
     .enum(["max_tokens", "max_completion_tokens"])
     .default("max_tokens"),
@@ -127,11 +169,13 @@ async function boundedJson(res: Response) {
 export class ChatCompletions implements Provider {
   readonly mode = "openai-compatible";
   readonly endpoint: URL;
+  private readonly slots: RequestSlots;
   constructor(
     private settings: Config,
     private request = fetch,
   ) {
     this.endpoint = new URL(settings.AGENT_LLM_BASE_URL);
+    this.slots = new RequestSlots(settings.AGENT_LLM_CONCURRENCY);
     const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(
       this.endpoint.hostname,
     );
@@ -147,7 +191,10 @@ export class ChatCompletions implements Provider {
     this.endpoint.pathname =
       this.endpoint.pathname.replace(/\/+$/, "") + "/chat/completions";
   }
-  async interpret(text: string, state: State): Promise<ProviderResult> {
+  async interpret(
+    text: string,
+    state: State,
+  ): Promise<ProviderResult & { elapsedMs: number }> {
     const context = JSON.stringify({
       text,
       primary: state.primary,
@@ -159,12 +206,142 @@ export class ChatCompletions implements Provider {
         .slice(-2)
         .map((m) => m.text.slice(0, 800)),
     });
-    const systemText = system + "\nJSON Schema:\n" + jsonSchema;
+    const systemText = system + "\nКонтракт JSON:\n" + contract;
     if (Buffer.byteLength(context) + Buffer.byteLength(systemText) > 29000)
       throw new AgentError("LLM_CONTEXT_LIMIT", 422);
+
+    const result = await this.complete(
+      {
+        messages: [
+          { role: "system", content: systemText },
+          { role: "user", content: context },
+        ],
+        ...(this.settings.AGENT_LLM_JSON_MODE === "json"
+          ? { response_format: { type: "json_object" } }
+          : {}),
+      },
+      (body) => {
+        const message = contentReply(body);
+        const result = interpretation.safeParse(parseJson(message));
+        if (!result.success) throw new AgentError("LLM_SCHEMA", 502);
+        if (!safeGeneratedData(result.data))
+          throw new AgentError("LLM_UNSAFE_DATA", 502);
+        return result.data;
+      },
+    );
+    return result;
+  }
+
+  async probe(mode: "plain" | "json" | "tools") {
+    const sku = "L16-02SWS701";
+    const prompts = {
+      plain: "Ответь одним словом на русском: ГОТОВО.",
+      json: "Верни JSON-объект только с числовым полем users = 25.",
+      tools: "Вызови probe_catalog с полем sku " + sku + ".",
+    };
+    const probeTool = {
+      name: "probe_catalog",
+      description:
+        "Проверка формата запроса по артикулу без выполнения инструмента.",
+      parameters: {
+        type: "object",
+        properties: { sku: { type: "string" } },
+        required: ["sku"],
+        additionalProperties: false,
+      },
+    };
+    const flags =
+      mode === "json"
+        ? { response_format: { type: "json_object" } }
+        : mode === "tools"
+          ? {
+              tools: [{ type: "function", function: probeTool }],
+              tool_choice: {
+                type: "function",
+                function: { name: probeTool.name },
+              },
+            }
+          : {};
+    return this.complete(
+      { messages: [{ role: "user", content: prompts[mode] }], ...flags },
+      (body) => {
+        if (mode === "plain") {
+          if (!/^готово[.!]?$/iu.test(contentReply(body).trim()))
+            throw new AgentError("LLM_PROBE_CONTRACT", 502);
+        } else if (mode === "json") {
+          if (
+            !z
+              .strictObject({ users: z.literal(25) })
+              .safeParse(parseJson(contentReply(body))).success
+          )
+            throw new AgentError("LLM_PROBE_CONTRACT", 502);
+        } else {
+          const result = z
+            .object({
+              choices: z
+                .array(
+                  z.object({
+                    finish_reason: z.literal("tool_calls"),
+                    message: z.object({
+                      tool_calls: z.tuple([
+                        z.object({
+                          id: z.string().min(1),
+                          type: z.literal("function"),
+                          function: z.object({
+                            name: z.literal(probeTool.name),
+                            arguments: z.string(),
+                          }),
+                        }),
+                      ]),
+                    }),
+                  }),
+                )
+                .min(1),
+            })
+            .safeParse(body);
+          if (
+            !result.success ||
+            !z
+              .strictObject({ sku: z.literal(sku) })
+              .safeParse(
+                parseJson(
+                  result.data.choices[0]!.message.tool_calls[0].function
+                    .arguments,
+                ),
+              ).success
+          )
+            throw new AgentError("LLM_PROBE_CONTRACT", 502);
+        }
+        return mode;
+      },
+    );
+  }
+
+  private async complete<T>(payload: object, decode: (body: unknown) => T) {
     const s = this.settings;
-    for (let attempt = 1; attempt <= s.AGENT_LLM_RETRIES + 1; attempt++) {
-      const signal = AbortSignal.timeout(s.AGENT_LLM_TIMEOUT_MS);
+    const started = performance.now();
+    const deadline = AbortSignal.timeout(s.AGENT_LLM_TOTAL_TIMEOUT_MS);
+    const remaining = () =>
+      s.AGENT_LLM_TOTAL_TIMEOUT_MS - (performance.now() - started);
+    let attempts = 0;
+    while (attempts <= s.AGENT_LLM_RETRIES) {
+      if (!(await this.slots.acquire(deadline)))
+        throw new AgentError(
+          deadline.aborted ? "LLM_DEADLINE" : "LLM_QUEUE_FULL",
+          503,
+          attempts,
+        );
+      if (remaining() <= 0) {
+        this.slots.release();
+        throw new AgentError("LLM_DEADLINE", 503, attempts);
+      }
+      const timeout = AbortSignal.timeout(
+        Math.max(1, Math.ceil(Math.min(s.AGENT_LLM_TIMEOUT_MS, remaining()))),
+      );
+      const signal = AbortSignal.any([deadline, timeout]);
+      attempts++;
+      let failure: AgentError;
+      let retryMs = 0;
       try {
         const res = await this.request(this.endpoint, {
           method: "POST",
@@ -176,17 +353,16 @@ export class ChatCompletions implements Provider {
           },
           body: JSON.stringify({
             model: s.AGENT_LLM_MODEL,
+            stream: false,
             [s.AGENT_LLM_TOKEN_FIELD]: s.AGENT_LLM_MAX_TOKENS,
-            messages: [
-              { role: "system", content: systemText },
-              { role: "user", content: context },
-            ],
-            ...(s.AGENT_LLM_JSON_MODE === "json"
-              ? { response_format: { type: "json_object" } }
-              : {}),
+            ...(s.AGENT_LLM_THINKING === "default"
+              ? {}
+              : { thinking: { type: s.AGENT_LLM_THINKING } }),
+            ...payload,
           }),
         });
         if (!res.ok) {
+          retryMs = retryAfter(res.headers.get("retry-after"));
           if (res.status === 400) {
             const body = await boundedJson(res).catch(() => null);
             if (
@@ -199,9 +375,7 @@ export class ChatCompletions implements Provider {
                 .safeParse(body).success
             )
               throw new AgentError("LLM_CONTEXT_LIMIT", 422);
-          } else {
-            await res.body?.cancel().catch(() => {});
-          }
+          } else await res.body?.cancel().catch(() => {});
           if (res.status === 401 || res.status === 403)
             throw new AgentError("LLM_AUTH");
           if (res.status === 429) throw new AgentError("LLM_RATE_LIMIT");
@@ -210,52 +384,50 @@ export class ChatCompletions implements Provider {
             throw new AgentError("LLM_CONTEXT_LIMIT", 422);
           throw new AgentError("LLM_REQUEST_REJECTED", 502);
         }
-        const response = reply.safeParse(await boundedJson(res));
-        if (!response.success)
-          throw new AgentError("LLM_INVALID_RESPONSE", 502);
-        if (response.data.choices[0]!.finish_reason === "length")
-          throw new AgentError("LLM_OUTPUT_LIMIT", 502);
-        let decoded: unknown;
-        try {
-          decoded = JSON.parse(response.data.choices[0]!.message.content);
-        } catch {
-          throw new AgentError("LLM_INVALID_JSON", 502);
-        }
-        const result = interpretation.safeParse(decoded);
-        if (!result.success) throw new AgentError("LLM_SCHEMA", 502);
-        if (!safeGeneratedData(result.data))
-          throw new AgentError("LLM_UNSAFE_DATA", 502);
-        const usage = response.data.usage;
+        const body = await boundedJson(res);
+        if (deadline.aborted || remaining() <= 0)
+          throw new AgentError("LLM_DEADLINE");
+        const value = decode(body);
+        const usage = usageReply.safeParse(body);
         return {
-          value: result.data,
-          attempts: attempt,
-          ...(usage
+          value,
+          attempts,
+          elapsedMs: Math.round(performance.now() - started),
+          ...(usage.success && usage.data.usage
             ? {
-                inputTokens: usage.prompt_tokens,
-                outputTokens: usage.completion_tokens,
+                inputTokens: usage.data.usage.prompt_tokens,
+                outputTokens: usage.data.usage.completion_tokens,
               }
             : {}),
         };
       } catch (e) {
-        const failure =
-          e instanceof AgentError
-            ? e
-            : new AgentError(signal.aborted ? "LLM_TIMEOUT" : "LLM_NETWORK");
-        if (
-          attempt > s.AGENT_LLM_RETRIES ||
-          ![
-            "LLM_TIMEOUT",
-            "LLM_NETWORK",
-            "LLM_RATE_LIMIT",
-            "LLM_UNAVAILABLE",
-          ].includes(failure.code)
-        ) {
-          throw new AgentError(failure.code, failure.status, attempt);
-        }
-        await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+        failure =
+          deadline.aborted || remaining() <= 0
+            ? new AgentError("LLM_DEADLINE")
+            : timeout.aborted
+              ? new AgentError("LLM_TIMEOUT")
+              : e instanceof AgentError
+                ? e
+                : new AgentError("LLM_NETWORK");
+      } finally {
+        this.slots.release();
       }
+      const delay = Math.max(retryMs, 250 * 2 ** (attempts - 1));
+      if (
+        attempts > s.AGENT_LLM_RETRIES ||
+        delay >= remaining() ||
+        ![
+          "LLM_TIMEOUT",
+          "LLM_NETWORK",
+          "LLM_RATE_LIMIT",
+          "LLM_UNAVAILABLE",
+        ].includes(failure.code)
+      )
+        throw new AgentError(failure.code, failure.status, attempts);
+      if (!(await waitForRetry(delay, deadline)))
+        throw new AgentError("LLM_DEADLINE", 503, attempts);
     }
-    throw new AgentError("LLM_UNAVAILABLE");
+    throw new AgentError("LLM_UNAVAILABLE", 503, attempts);
   }
 }
 export function configureProvider(env: NodeJS.ProcessEnv) {

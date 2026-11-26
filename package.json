@@ -10,8 +10,8 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
-    "format:check": "prettier --check apps packages scripts/*.ts tests/*.ts knowledge/*.json *.json *.mjs",
-    "format": "prettier --write apps packages scripts/*.ts tests/*.ts knowledge/*.json *.json *.mjs",
+    "format:check": "prettier --check apps packages scripts/*.ts scripts/*.mjs tests/*.ts knowledge/*.json *.json *.mjs",
+    "format": "prettier --write apps packages scripts/*.ts scripts/*.mjs tests/*.ts knowledge/*.json *.json *.mjs",
     "start": "node --env-file-if-exists=.env dist/apps/api/main.js",
     "agent": "node --env-file-if-exists=.env dist/scripts/agent-cli.js",
     "test": "npm run build && node --test dist/tests/*.test.js && python -m unittest discover -s tests -p test_*.py",
@@ -21,6 +21,7 @@
     "eval:prepare": "python scripts/prepare_dev_eval.py",
     "eval:retrieval": "node --env-file-if-exists=.env dist/scripts/retrieval-eval.js",
     "llm:smoke": "node --env-file-if-exists=.env dist/scripts/llm-smoke.js",
+    "llm:validate": "node --env-file-if-exists=.env dist/scripts/live-validation.js",
     "verify": "python scripts/verify.py",
     "bench": "node --env-file-if-exists=.env dist/scripts/bench.js"
   },

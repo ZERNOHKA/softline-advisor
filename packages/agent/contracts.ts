@@ -147,6 +147,13 @@ export const messageInput = z.union([
   z.strictObject({ action }),
 ]);
 export type Input = z.infer<typeof messageInput>;
+// Some models serialize numeric catalogue IDs as JSON numbers.
+function modelOfferId(value: unknown): unknown {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? String(value)
+    : value;
+}
+const toolOfferId = z.preprocess(modelOfferId, id);
 export const toolPlan = z.discriminatedUnion("tool", [
   z.strictObject({
     tool: z.literal("search_products"),
@@ -154,15 +161,20 @@ export const toolPlan = z.discriminatedUnion("tool", [
   }),
   z.strictObject({
     tool: z.literal("get_product"),
-    args: z.strictObject({ id }),
+    args: z.strictObject({ id: toolOfferId }),
   }),
   z.strictObject({
     tool: z.literal("get_product_variants"),
-    args: z.strictObject({ id }),
+    args: z.strictObject({ id: toolOfferId }),
   }),
   z.strictObject({
     tool: z.literal("compare_products"),
-    args: z.strictObject({ ids }),
+    args: z.strictObject({
+      ids: z.preprocess(
+        (value) => (Array.isArray(value) ? value.map(modelOfferId) : value),
+        ids,
+      ),
+    }),
   }),
   z.strictObject({
     tool: z.literal("search_categories"),
