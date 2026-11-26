@@ -12,7 +12,7 @@ npm.cmd start
 
 Откройте [Softline Advisor](http://127.0.0.1:3000). Express обслуживает интерфейс и API на одном адресе. При отсутствии SQLite сначала импортируйте разрешённые материалы по инструкции ниже. Ключ языковой модели настраивается в серверном `.env`. Вкладка «Каталог» работает при выключенной модели.
 
-[Отчёт STAGE 04 и браузерные скриншоты](docs/STAGE_04_REPORT.md) · [Дизайн-система](docs/DESIGN_SYSTEM.md)
+[Отчёт STAGE 05](docs/STAGE_05_REPORT.md) · [Предметная модель](docs/SUBJECT_RELEVANCE.md) · [Отчёт STAGE 04 и браузерные скриншоты](docs/STAGE_04_REPORT.md) · [Дизайн-система](docs/DESIGN_SYSTEM.md)
 
 [Итог этапа](docs/STAGE_01_REPORT.md) · [Аудит](docs/DATA_AUDIT.md) · [Модель данных](docs/DATA_MODEL.md) · [Архитектура](docs/ARCHITECTURE.md)
 
@@ -40,6 +40,10 @@ npm.cmd start
 [Итог STAGE 03](docs/STAGE_03_REPORT.md) · [База знаний](docs/KNOWLEDGE_BASE.md) · [Лицензирование](docs/LICENSING_MODEL.md) · [Оценка поиска](docs/RETRIEVAL_EVALUATION.md) · [Экономика](docs/ECONOMICS_MODEL.md)
 
 Подтверждённый выбор создаёт локальный черновик. Доступность относится к дате фида, нулевая цена требует уточнения, стоимость покупки требует правил лицензирования. Передача специалисту формирует пакет со статусом `LOCAL_ONLY`.
+
+После подтверждения выбора кнопка «Скачать PDF» выгружает текущий черновик. Имя заказчика можно ввести локально в карточке КП, оно используется только для формирования файла и не передаётся модели. На Windows обычно используется системный Arial. На Linux нужен DejaVu Sans или Noto Sans. Для другой установки задайте `QUOTE_PDF_FONT` полным путём к кириллическому TTF. Загрузка нового шрифта для Windows не требуется. Локальный пакет обращения можно сохранить кнопкой «Сохранить пакет JSON».
+
+Для проверки уже установленного Ollama запустите сервер на loopback и укажите `AGENT_LLM_BASE_URL=http://127.0.0.1:11434/v1`, `AGENT_LLM_API_KEY=ollama-local`, `AGENT_LLM_MODEL=<установленная модель>`, `AGENT_LLM_CONTRACT=compact`, `AGENT_LLM_JSON_MODE=json`. Список имеющихся моделей выводит `ollama list`. После смены профиля перезапустите Express и проверьте синтетические сценарии перед демонстрацией. Проверенные локальные модели не прошли критерии рабочего резерва. [Результаты сравнения](docs/STAGE_05_REPORT.md#живые-проверки-и-резерв)
 
 [Отчёт STAGE 02](docs/STAGE_02_REPORT.md) · [API агента](docs/AGENT_API.md) · [Устройство ядра](docs/AGENT_ARCHITECTURE.md) · [Данные сессии](docs/AGENT_DATA_MODEL.md) · [Правила решений](docs/AGENT_DECISION_POLICY.md) · [Инструменты](docs/AGENT_TOOLS.md)
 

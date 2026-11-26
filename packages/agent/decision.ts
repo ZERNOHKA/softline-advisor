@@ -28,7 +28,14 @@ import {
   type KnowledgeResult,
 } from "../knowledge/search.js";
 import { normalize } from "../core/input.js";
-import { retrievalScope } from "./retrieval-scope.js";
+import {
+  classifySubject,
+  inferAreas,
+  retrievalScope,
+  subjectLabel,
+  type Area,
+  type Subject,
+} from "./retrieval-scope.js";
 
 const retrievalIntents = [
   "PRODUCT_LOOKUP",
@@ -93,12 +100,30 @@ export function decide(
         return compose(state, {
           handoff: tools.run("prepare_handoff", { reason: "CLIENT_REQUEST" }),
           products: eligible,
+          evaluations: state.last?.evaluations ?? [],
         });
       }
       const current = state.proposal;
+      if (action.type === "cancel") {
+        if (
+          !current ||
+          current.id !== action.proposalId ||
+          current.sourceHash !== source.hash
+        )
+          throw new AgentError("CONFIRMATION_REQUIRED", 409);
+        state.proposal = null;
+        state.quote = null;
+        state.handoff = null;
+        phase("ANSWER");
+        return compose(state, {
+          products: state.last?.products ?? [],
+          evaluations: state.last?.evaluations ?? [],
+        });
+      }
       if (
         action.type === "confirm" &&
         (!current ||
+          current.confirmed ||
           current.id !== action.proposalId ||
           current.sourceHash !== source.hash ||
           JSON.stringify([...current.ids].sort()) !==
@@ -241,10 +266,21 @@ export function decide(
       /индивидуальн.{0,18}(?:скидк|цен|услов)|спецуслов|персональн.{0,14}скидк/u.test(
         normalize(rawText),
       );
-    const requestedNeeds = effective(state.fields, "needs");
+    const extractedNeeds = effective(state.fields, "needs");
+    const areas = inferAreas(purpose ?? "", product ?? "", rawText);
+    const requestedNeeds =
+      extractedNeeds ??
+      (recommend && areas.length > 1
+        ? areas.slice(0, 3).map((area) => ({
+            purpose: subjectLabel(area),
+            query: subjectLabel(area),
+            required: [],
+          }))
+        : undefined);
     const alternativeMode = effective(state.fields, "alternative");
     const needs: NonNullable<Response["needs"]> = [];
     let alternative: Response["alternative"] = null;
+    const subjects = new Map<string, Subject>();
     const add = (p: Card) => {
       allowedIds.add(p.id);
       if (!eligible.some((x) => x.id === p.id) && eligible.length < 12)
@@ -297,36 +333,63 @@ export function decide(
     }
     if (sku && wantsProducts && !alternativeMode && !requestedNeeds)
       lookup(undefined, 12);
-    const scopes =
+    const domainSearch =
+      wantsProducts &&
       !sku &&
-      !category &&
       !alternativeMode &&
-      !requestedNeeds &&
-      !explicitIds.size
-        ? retrievalScope(db, product ?? purpose ?? "", product ?? "")
-        : [];
+      !explicitIds.size &&
+      !comparable &&
+      ((recommend &&
+        (areas.length > 0 ||
+          !product ||
+          (license !== "renewal" && license !== "upgrade"))) ||
+        areas.some((area) => area === "archive" || area === "edms"));
+    const scoped = (
+      area: Area,
+      q: string | undefined,
+      allowFallback: boolean,
+    ) => {
+      const scope = retrievalScope(db, area);
+      if (!scope.groups.size) return [];
+      const exchange =
+        area === "mail" &&
+        /\bexchange\b/iu.test(
+          [q, rawText, effective(state.fields, "infrastructure")].join(" "),
+        );
+      if (exchange) q = "Exchange";
+      const filters = {
+        limit: 12,
+        availableOnly: recommend || Boolean(requestedNeeds),
+        vendor,
+        minUsers: users,
+        families: [...scope.groups],
+        ...(recommend && (license === "renewal" || license === "upgrade")
+          ? { licensing: license }
+          : {}),
+        ...(budget && currency ? { currency, maxPriceMinor: budget } : {}),
+      } as const;
+      const accept = (items: Card[]) =>
+        items.flatMap((item) => {
+          const subject = classifySubject(db, scope, item, exchange);
+          events.push({
+            event: "subject",
+            candidate: item.id,
+            code: subject.status,
+            fields: [area, subject.basis],
+          });
+          return subject.status === "RELEVANT" ? [{ item, subject }] : [];
+        });
+      const result = tools.run("search_products", { ...filters, q });
+      let accepted = accept(result.products);
+      if (q && !accepted.length && allowFallback)
+        accepted = accept(tools.run("search_products", filters).products);
+      else if (q && accepted.length) appliedQuery = result.appliedQuery;
+      return accepted;
+    };
     if (requestedNeeds) {
       for (const need of requestedNeeds) {
-        const scope = retrievalScope(db, need.purpose, need.query);
-        const filters = {
-          limit: 4,
-          availableOnly: true,
-          ...(budget && currency ? { currency, maxPriceMinor: budget } : {}),
-        };
-        const byText = tools.run("search_products", {
-          ...filters,
-          q: need.query,
-          category: scope[0]?.category,
-        });
-        const scopedCandidates =
-          !byText.products.length &&
-          scope[0] &&
-          (/защит|безопас|антивирус/iu.test(need.purpose) || scope[0].broad)
-            ? tools.run("search_products", {
-                ...filters,
-                category: scope[0].category,
-              }).products
-            : byText.products;
+        const area = inferAreas(need.purpose, need.query, "")[0];
+        const scopedCandidates = area ? scoped(area, need.query, true) : [];
         const fields = {
           ...state.fields,
           purpose: {
@@ -346,7 +409,12 @@ export function decide(
             origin: "CLIENT",
             turn: state.turn,
           };
-        const checked = scopedCandidates.map((p) => evaluate(p, fields, true));
+        const checked = scopedCandidates
+          .map(({ item, subject }) => ({
+            ...evaluate(item, fields, true),
+            subject,
+          }))
+          .slice(0, 8);
         const screened = checked
           .filter((c) => c.status !== "MISMATCH")
           .sort(
@@ -395,12 +463,40 @@ export function decide(
       appliedQuery = result.appliedQuery;
       searched = true;
     }
-    if (wantsProducts && !searched && !explicitIds.size && scopes.length) {
-      const named = product ?? purpose;
-      for (const scope of scopes) {
-        lookup(named, 6, scope.category);
-        if (!eligible.length && !product) lookup(undefined, 4, scope.category);
-        if (eligible.length) break;
+    if (domainSearch && !searched) {
+      searched = true;
+      const area = areas[0];
+      if (area) {
+        const archive = area === "archive" || area === "edms";
+        const family = [
+          ...new Set(
+            normalize(
+              [product, purpose, archive ? subjectLabel(area) : ""]
+                .filter(Boolean)
+                .join(" "),
+            ).split(" "),
+          ),
+        ].join(" ");
+        const withCapacity =
+          archive && users
+            ? (family.slice(0, 105).trim() + " " + users).trim()
+            : undefined;
+        const q =
+          (withCapacity ?? (archive ? family : (product ?? purpose)))
+            ?.slice(0, 120)
+            .trim() || undefined;
+        let matches = scoped(area, q, !product);
+        if (!matches.length && withCapacity && product)
+          matches = scoped(
+            area,
+            (product + " " + subjectLabel(area)).slice(0, 120),
+            false,
+          );
+        matches.forEach(({ item, subject }, index) => {
+          queryRank.set(item.id, index);
+          subjects.set(item.id, subject);
+          add(item);
+        });
       }
     }
     if (
@@ -429,7 +525,7 @@ export function decide(
             wantsProducts &&
             !requestedNeeds &&
             !alternativeMode &&
-            !scopes.length &&
+            !domainSearch &&
             !(product && users && searched) &&
             !explicitIds.size
           )
@@ -457,7 +553,7 @@ export function decide(
           break;
         case "get_product":
         case "get_product_variants": {
-          if (sku || requestedNeeds || alternativeMode) break;
+          if (sku || requestedNeeds || alternativeMode || domainSearch) break;
           if (text?.split(/[\s,.;:!?]+/).includes(call.args.id))
             allowedIds.add(call.args.id);
           if (!allowedIds.has(call.args.id)) {
@@ -478,6 +574,7 @@ export function decide(
           break;
         }
         case "compare_products":
+          if (domainSearch || requestedNeeds) break;
           if (
             !sku &&
             call.args.ids.length >= 2 &&
@@ -513,13 +610,14 @@ export function decide(
       !sku &&
       !alternativeMode &&
       !requestedNeeds &&
-      !scopes.length &&
+      !domainSearch &&
       product &&
       normalize(product) !== normalize(appliedQuery ?? "")
     )
       lookup(product);
     if (
       recommend &&
+      !domainSearch &&
       !eligible.length &&
       !category &&
       !sku &&
@@ -561,9 +659,10 @@ export function decide(
     }
     const all = requestedNeeds
       ? needs.flatMap((n) => n.checked)
-      : eligible.map((p) =>
-          evaluate(p, matchFields, recommend || Boolean(alternativeMode)),
-        );
+      : eligible.map((p) => ({
+          ...evaluate(p, matchFields, recommend || Boolean(alternativeMode)),
+          ...(subjects.get(p.id) ? { subject: subjects.get(p.id)! } : {}),
+        }));
     for (const entry of all)
       events.push({
         event: "evaluation",
@@ -645,6 +744,8 @@ export function decide(
         products.every((p) => p.priceStatus !== "LISTED")
       )
         reason = "INDIVIDUAL_PRICE";
+      else if (recommend && domainSearch && !products.length)
+        reason = "INSUFFICIENT_INFORMATION";
       else if (
         recommend &&
         (products.length > 0 || requestedNeeds) &&

@@ -775,6 +775,26 @@ a {
 .purchase .note {
   margin-top: 10px;
 }
+.purchase .card-actions .button {
+  margin-top: 0;
+}
+.purchase > .result-section,
+.purchase h4 {
+  margin-block: 12px 5px;
+}
+.quote-customer {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+  font-size: 0.86rem;
+}
+.quote-customer input {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
 .quote-lines {
   display: grid;
   gap: 7px;

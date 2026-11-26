@@ -31,6 +31,7 @@
   "dependencies": {
     "express": "^5.1.0",
     "lucide-react": "^1.81.0",
+    "pdfkit": "^0.21.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "zod": "^4.1.0"
@@ -39,6 +40,7 @@
     "@playwright/test": "^1.65.1",
     "@types/express": "^5.0.0",
     "@types/node": "^24.0.0",
+    "@types/pdfkit": "^0.17.7",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.2.0",

@@ -1,47 +1,238 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { Card } from "./contracts.js";
 import { normalize } from "../core/input.js";
 
-// Catalogue category names are used as retrieval hints. They do not establish fit.
-export function retrievalScope(db: DatabaseSync, task: string, query: string) {
-  const text = normalize(task + " " + query);
-  let category: string;
-  let broad: boolean;
+const org = "Антивирусы для организаций";
+const documents = "Программное обеспечение для работы с документами";
+const definitions = {
+  endpoint: {
+    label: "Защита рабочих станций",
+    roots: [org],
+    family:
+      /endpoint|desktop security|desktop protection|рабоч.{0,8}станц|для рабочих мест|business antivirus|cure(?:net|it)|антивирус для бизнеса/u,
+  },
+  mail: {
+    label: "Защита почты",
+    roots: [org, "Интернет и Сеть"],
+    family:
+      /почтов|mail security|email security|email protection|mailscan|anti spam|spamfighter|exchange security|security для microsoft office 365|security для microsoft exchange/u,
+  },
+  file: {
+    label: "Защита файлового сервера",
+    roots: [org],
+    family: /file security|file server|файлов.{0,13}сервер/u,
+  },
+  storage: {
+    label: "Защита хранилища",
+    roots: [org, "Антивирусы для дома"],
+    family:
+      /систем.{0,10}хранен|защит.{0,10}хранилищ|storage security|security for storage/u,
+  },
+  office: {
+    label: "Офисное ПО",
+    roots: ["Офисные программы"],
+    family:
+      /офисн.{0,10}(?:по\b|пакет|программ)|microsoft office|libreoffice|onlyoffice|мойофис|р7 офис|softmaker office/u,
+  },
+  os: {
+    label: "Операционная система",
+    roots: ["Операционные системы"],
+    family:
+      /операционн.{0,10}систем|windows (?:10|11)|astra linux|ред ос|альт рабочая станция|rosa fresh|роса хром|ос основа|(?:^| )linux unix/u,
+  },
+  archive: {
+    label: "Электронный архив",
+    roots: [documents],
+    family: /электронн.{0,12}архив|архив электронн/u,
+  },
+  edms: {
+    label: "Документооборот",
+    roots: [documents, "Программное обеспечение для ведения дел"],
+    family: /документооборот|управлен.{0,12}документ/u,
+  },
+  backup: {
+    label: "Резервное копирование",
+    roots: ["Резервное копирование"],
+    family: /резервн.{0,15}копир|backup|резервн.{0,12}копи/u,
+  },
+  crypto: {
+    label: "Криптографическая защита",
+    roots: ["Антивирусы и безопасность"],
+    family: /криптограф|криптозащит|криптопро|криптоарм|криптопровайдер/u,
+  },
+} as const;
+export type Area = keyof typeof definitions;
+export type SubjectStatus = "RELEVANT" | "IRRELEVANT" | "UNDETERMINED";
+export type Subject = { area: Area; status: SubjectStatus; basis: string };
+const areas = Object.keys(definitions) as Area[];
+const security =
+  /защит|антивирус|вирус|кибербезопас|anti virus|antivirus|security/u;
+const mailObject = /почт|(?<!intelligence )\bexchange\b|mailbox/u;
+const endpointObject =
+  /рабоч.{0,8}станц|офисн.{0,12}компьютер|компьютер|ноутбук|endpoint|(?:^| )пк(?: |$)/u;
+const accessory =
+  /media pack|медиа комплект|комплект разработчика|установочн.{0,14}комплект|техническ.{0,8}поддержк|техподдержк|обучен|пакет услуг/u;
+const familyAreas = (text: string) =>
+  areas.filter((area) => definitions[area].family.test(text));
+
+export function inferAreas(task: string, named: string, raw: string): Area[] {
+  const text = normalize([task, named, raw].join(" "));
+  if (security.test(text) || /\bexchange\b/u.test(text)) {
+    const result: Area[] = [];
+    if (mailObject.test(text)) result.push("mail");
+    if (/файлов.{0,13}сервер|file server/u.test(text)) result.push("file");
+    if (/систем.{0,10}хранен|хранилищ|storage/u.test(text))
+      result.push("storage");
+    if (
+      endpointObject.test(text) ||
+      (!result.length && /антивирус|endpoint/u.test(text))
+    )
+      result.unshift("endpoint");
+    if (result.length) return result;
+  }
   if (
-    /(защит|безопас|антивирус).*(почт|exchange)|(почт|exchange).*(защит|безопас)/u.test(
+    /офисн.{0,10}(?:по\b|пакет|программ)|таблиц|microsoft office|libreoffice|onlyoffice|мойофис/u.test(
       text,
     )
-  ) {
-    category = "%security для почтовых серверов%";
-    broad = false;
-  } else if (
-    /(защит|безопас|антивирус).*(файл|хранилищ)|(файл|хранилищ).*(защит|безопас)/u.test(
-      text,
-    )
-  ) {
-    category = "%security для систем хранения данных%";
-    broad = false;
-  } else if (
-    /антивирус|endpoint|(?:защит|безопас).*(устройств|компьютер|рабоч|вирус)/u.test(
-      text,
-    )
-  ) {
-    category = "антивирусы для организаций";
-    broad = false;
-  } else if (
-    /офисн|электронн.{0,8}таблиц|(?:работ|редактир).{0,16}таблиц/u.test(text)
-  ) {
-    category = "офисные программы";
-    broad = true;
-  } else if (
-    /настольн.{0,6}ос|операционн.{0,6}систем|\bwindows\s+\d+/u.test(text)
-  ) {
-    category = "операционные системы";
-    broad = true;
-  } else return [];
-  return db
+  )
+    return ["office"];
+  if (/электронн.{0,14}архив|архив.{0,18}пользовател/u.test(text))
+    return ["archive"];
+  if (/документооборот/u.test(text)) return ["edms"];
+  if (/резервн.{0,15}копир|backup/u.test(text)) return ["backup"];
+  if (/криптограф|криптозащит|шифрован|криптопро/u.test(text))
+    return ["crypto"];
+  if (/настольн.{0,6}ос|операционн.{0,10}систем|\bwindows\s+\d+/u.test(text))
+    return ["os"];
+  return [];
+}
+
+export function subjectLabel(area: Area) {
+  return definitions[area].label;
+}
+
+export type Scope = { area: Area; groups: Set<string>; roots: Set<string> };
+export function retrievalScope(db: DatabaseSync, area: Area): Scope {
+  const definition = definitions[area];
+  const roots = definition.roots.map(normalize);
+  const rows = db
     .prepare(
-      "SELECT id FROM categories WHERE name_norm LIKE ? ORDER BY length(name_norm), id LIMIT 2",
+      "WITH RECURSIVE tree(id,parent_id,name_norm,depth) AS (" +
+        "SELECT id,parent_id,name_norm,0 FROM categories WHERE name_norm IN (" +
+        roots.map(() => "?").join(",") +
+        ") " +
+        "UNION SELECT c.id,c.parent_id,c.name_norm,t.depth+1 FROM categories c JOIN tree t ON c.parent_id=t.id WHERE t.depth < 12) " +
+        "SELECT id,name_norm,depth FROM tree ORDER BY depth,id",
     )
-    .all(category)
-    .map((row) => ({ category: String(row.id), broad }));
+    .all(...roots);
+  return {
+    area,
+    roots: new Set(
+      rows.filter((row) => row.depth === 0).map((row) => String(row.id)),
+    ),
+    groups: new Set(
+      rows
+        .filter(
+          (row) =>
+            definition.family.test(String(row.name_norm)) ||
+            (area === "file" &&
+              /endpoint security cloud|server security suite|small office security/u.test(
+                String(row.name_norm),
+              )),
+        )
+        .map((row) => String(row.id))
+        .slice(0, 100),
+    ),
+  };
+}
+
+export function classifySubject(
+  db: DatabaseSync,
+  scope: Scope,
+  product: Card,
+  exchange = false,
+): Subject {
+  const title = normalize(product.name);
+  const structured = product.attributes
+    .filter(
+      (entry) =>
+        entry.known &&
+        /назначен|количеств|тип лиценз|устройств|защищаем|совместим/iu.test(
+          entry.name,
+        ),
+    )
+    .map((entry) => entry.name + " " + entry.value)
+    .join(" ");
+  const lexical = familyAreas(title);
+  const kind = scope.area;
+  const inFamily =
+    (product.groupId && scope.groups.has(product.groupId)) ||
+    (product.categoryId && scope.groups.has(product.categoryId));
+  const inRoot = Boolean(
+    product.categoryId && scope.roots.has(product.categoryId),
+  );
+  const exclusiveMail =
+    /почтов.{0,12}ящик|mailbox/u.test(title) ||
+    (lexical.includes("mail") && !lexical.includes("endpoint"));
+  const conflicting =
+    accessory.test(title) ||
+    (kind === "endpoint" &&
+      (exclusiveMail ||
+        (!lexical.includes("endpoint") &&
+          (lexical.includes("file") || lexical.includes("storage"))))) ||
+    (kind === "office" &&
+      (exclusiveMail ||
+        /сканирован|ocr|microsoft project|microsoft visio/u.test(title))) ||
+    (kind === "mail" && exchange && !/\bexchange\b/u.test(title)) ||
+    (kind === "archive" &&
+      ((lexical.includes("edms") && !lexical.includes("archive")) ||
+        /дополнительн.{0,12}модул|плагин|компонент.{0,8}архив/u.test(title))) ||
+    (kind === "file" &&
+      lexical.includes("storage") &&
+      !lexical.includes("file"));
+  if (conflicting)
+    return {
+      area: kind,
+      status: "IRRELEVANT",
+      basis: "CATALOG_PURPOSE_CONFLICT",
+    };
+  if (kind === "file" && inFamily && !lexical.includes("file")) {
+    const role = definitions.file.family.test(normalize(structured));
+    return {
+      area: kind,
+      status: role ? "RELEVANT" : "UNDETERMINED",
+      basis: role
+        ? "CATALOG_BRANCH_AND_METADATA"
+        : "FILE_SERVER_ROLE_NOT_ESTABLISHED",
+    };
+  }
+  if (inFamily)
+    return {
+      area: kind,
+      status: "RELEVANT",
+      basis: "CATALOG_BRANCH_AND_FAMILY",
+    };
+  if (inRoot && lexical.includes(kind)) {
+    const description = db
+      .prepare(
+        "SELECT substr(json_extract(raw_fields,'$.description'),1,1000) AS content FROM offers WHERE id=?",
+      )
+      .get(product.id)?.content;
+    if (
+      definitions[kind].family.test(
+        normalize(structured + " " + String(description ?? "")),
+      )
+    )
+      return {
+        area: kind,
+        status: "RELEVANT",
+        basis: "CATALOG_BRANCH_AND_METADATA",
+      };
+  }
+  return {
+    area: kind,
+    status:
+      lexical.length && !lexical.includes(kind) ? "IRRELEVANT" : "UNDETERMINED",
+    basis: "PURPOSE_NOT_ESTABLISHED",
+  };
 }

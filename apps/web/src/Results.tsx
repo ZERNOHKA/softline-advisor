@@ -15,7 +15,9 @@ import type {
   Response,
   State,
 } from "../../../packages/agent/contracts.js";
-import { type Offer } from "./api";
+import { useState } from "react";
+import { api, friendlyError, type Offer, type SessionKey } from "./api";
+import { download } from "./download";
 import {
   calendarDate,
   evidenceValue,
@@ -161,7 +163,10 @@ export function ProductCard({
             "fit small " + (candidate.status === "MATCH" ? "positive" : "muted")
           }
         >
-          {eligibility[candidate.status]}
+          {candidate.subject?.status === "RELEVANT" &&
+          candidate.status === "UNKNOWN"
+            ? "Подходит по назначению · требуется проверка условий"
+            : eligibility[candidate.status]}
         </p>
       )}
       {(compare || select) && (
@@ -405,14 +410,38 @@ const handoffLabels: Record<Handoff["reason"], string> = {
 
 function Purchase({
   state,
+  session,
   busy,
   confirm,
+  cancel,
 }: {
   state: State;
+  session: SessionKey | null;
   busy: boolean;
   confirm: () => void;
+  cancel: () => void;
 }) {
   const { proposal, quote } = state;
+  const [customer, setCustomer] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [error, setError] = useState("");
+  async function exportPdf() {
+    if (!session || !quote || exporting) return;
+    setExporting(true);
+    setError("");
+    try {
+      const pdf = await api.quotePdf(
+        session,
+        quote.proposalId,
+        customer.trim(),
+      );
+      download(pdf, "quote-" + quote.proposalId + ".pdf");
+    } catch (e) {
+      setError(friendlyError(e));
+    } finally {
+      setExporting(false);
+    }
+  }
   if (quote)
     return (
       <section className="result-section purchase" aria-label="Черновик КП">
@@ -442,6 +471,35 @@ function Purchase({
             подтверждения.
           </span>
         </div>
+        <label className="quote-customer">
+          Заказчик (необязательно)
+          <input
+            value={customer}
+            onChange={(event) => setCustomer(event.target.value)}
+            maxLength={150}
+          />
+        </label>
+        <div className="card-actions">
+          <button
+            className="button primary"
+            disabled={busy || exporting || !session}
+            onClick={() => void exportPdf()}
+          >
+            {exporting ? "Готовим PDF…" : "Скачать PDF"}
+          </button>
+          <button
+            className="button secondary"
+            disabled={busy || exporting}
+            onClick={cancel}
+          >
+            Отменить согласование
+          </button>
+        </div>
+        {error && (
+          <p className="muted small" role="alert">
+            {error}
+          </p>
+        )}
       </section>
     );
   if (
@@ -467,9 +525,93 @@ function Purchase({
       <p className="muted small">
         После подтверждения появится локальный черновик КП.
       </p>
-      <button className="button primary" disabled={busy} onClick={confirm}>
-        <Check size={17} aria-hidden />
-        Подтвердить выбор
+      <div className="card-actions">
+        <button className="button primary" disabled={busy} onClick={confirm}>
+          <Check size={17} aria-hidden />
+          Подтвердить выбор
+        </button>
+        <button className="button secondary" disabled={busy} onClick={cancel}>
+          Отменить согласование
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function HandoffPanel({ state }: { state: State }) {
+  const packet = state.handoff!;
+  const products = packet.candidateIds.map((id) => ({
+    id,
+    name: state.last?.products.find((item) => item.id === id)?.name ?? null,
+    status:
+      state.last?.evaluations.find((item) => item.product.id === id)?.status ??
+      "UNKNOWN",
+    selected: packet.selectedIds.includes(id),
+  }));
+  const questions = [
+    ...new Set([
+      ...packet.pending.map((item) => item.text),
+      ...(state.last?.resolution?.open ?? []).flatMap(
+        (key) => labelFor(key) ?? [],
+      ),
+    ]),
+  ];
+  function save() {
+    download(
+      new Blob(
+        [
+          JSON.stringify(
+            { ...packet, candidates: products, openQuestions: questions },
+            null,
+            2,
+          ),
+        ],
+        { type: "application/json;charset=utf-8" },
+      ),
+      "softline-handoff.json",
+    );
+  }
+  return (
+    <section
+      className="result-section purchase"
+      aria-label="Пакет для специалиста"
+    >
+      <div className="section-title">
+        <CircleAlert size={20} aria-hidden />
+        <h3>Пакет для специалиста</h3>
+      </div>
+      <p>
+        <strong>{packet.summary}</strong>
+      </p>
+      <p className="muted small">
+        {handoffLabels[packet.reason]}. Заявка ещё не отправлена.
+      </p>
+      <Requirements state={state} />
+      {products.length > 0 && (
+        <>
+          <h4>Предложения</h4>
+          <ul className="simple-list">
+            {products.map((item) => (
+              <li key={item.id}>
+                {item.name ?? "Предложение " + item.id} ·{" "}
+                {item.selected ? "Выбрано" : eligibility[item.status]}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {questions.length > 0 && (
+        <>
+          <h4>Нерешённые вопросы</h4>
+          <ul className="simple-list">
+            {questions.map((question) => (
+              <li key={question}>{question}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      <button className="button secondary" onClick={save}>
+        Сохранить пакет JSON
       </button>
     </section>
   );
@@ -477,21 +619,25 @@ function Purchase({
 
 export function Results({
   state,
+  session,
   picked,
   busy,
   onPick,
   compare,
   select,
   confirm,
+  cancel,
   openCatalog,
 }: {
   state: State | null;
+  session: SessionKey | null;
   picked: string[];
   busy: boolean;
   onPick: (id: string) => void;
   compare: () => void;
   select: (id: string) => void;
   confirm: () => void;
+  cancel: () => void;
   openCatalog: () => void;
 }) {
   const reply: Response | null = state?.last ?? null;
@@ -499,6 +645,22 @@ export function Results({
   const evaluation = new Map(
     reply?.evaluations.map((item) => [item.product.id, item]),
   );
+  const offerGroups = products.some((item) => evaluation.get(item.id)?.subject)
+    ? [
+        {
+          title: "Подтверждённые по требованиям",
+          items: products.filter(
+            (item) => evaluation.get(item.id)?.status === "MATCH",
+          ),
+        },
+        {
+          title: "Требуют проверки",
+          items: products.filter(
+            (item) => evaluation.get(item.id)?.status !== "MATCH",
+          ),
+        },
+      ].filter((group) => group.items.length)
+    : [{ title: "", items: products }];
   const topics = reply?.knowledge?.confirmed ?? [];
   const open = [
     ...new Set((reply?.resolution?.open ?? []).map(labelFor).filter(Boolean)),
@@ -542,7 +704,16 @@ export function Results({
         </div>
       ) : (
         <div className="results-content">
-          {state && <Purchase state={state} busy={busy} confirm={confirm} />}
+          {state && (
+            <Purchase
+              key={state.proposal?.id ?? "none"}
+              state={state}
+              session={session}
+              busy={busy}
+              confirm={confirm}
+              cancel={cancel}
+            />
+          )}
           {reply?.comparison && (
             <ComparisonTable
               comparison={reply.comparison}
@@ -564,27 +735,33 @@ export function Results({
                   </button>
                 </div>
               )}
-              {products.map((product) => (
-                <ProductCard
-                  key={product.id}
-                  product={product}
-                  candidate={evaluation.get(product.id)}
-                  compare={() => onPick(product.id)}
-                  compareDisabled={
-                    picked.length === 3 && !picked.includes(product.id)
-                  }
-                  marked={picked.includes(product.id)}
-                  select={
-                    reply?.nextActions.includes("select")
-                      ? () => select(product.id)
-                      : undefined
-                  }
-                  disabled={busy}
-                />
+              {offerGroups.map((group) => (
+                <div className="offers" key={group.title}>
+                  {group.title && <h3>{group.title}</h3>}
+                  {group.items.map((product) => (
+                    <ProductCard
+                      key={product.id}
+                      product={product}
+                      candidate={evaluation.get(product.id)}
+                      compare={() => onPick(product.id)}
+                      compareDisabled={
+                        picked.length === 3 && !picked.includes(product.id)
+                      }
+                      marked={picked.includes(product.id)}
+                      select={
+                        reply?.nextActions.includes("select") &&
+                        evaluation.get(product.id)?.status === "MATCH"
+                          ? () => select(product.id)
+                          : undefined
+                      }
+                      disabled={busy}
+                    />
+                  ))}
+                </div>
               ))}
             </section>
           )}
-          {state && <Requirements state={state} />}
+          {state && !state.handoff && <Requirements state={state} />}
           {reply?.needs?.length ? (
             <section className="result-section">
               <h3>Подбор по задачам</h3>
@@ -636,19 +813,7 @@ export function Results({
               ))}
             </section>
           )}
-          {state?.handoff && (
-            <section className="result-section purchase">
-              <div className="section-title">
-                <CircleAlert size={20} aria-hidden />
-                <h3>Пакет для специалиста</h3>
-              </div>
-              <p>
-                {handoffLabels[state.handoff.reason]}. Пакет доступен в этой
-                сессии.
-              </p>
-              <p className="muted small">Заявка ещё не отправлена.</p>
-            </section>
-          )}
+          {state?.handoff && <HandoffPanel state={state} />}
           {!!reply?.warnings.length && (
             <details className="details warnings">
               <summary>

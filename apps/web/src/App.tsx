@@ -472,12 +472,19 @@ export function App() {
           >
             <Results
               state={state}
+              session={advisor.session}
               picked={chosen}
               busy={active}
               onPick={onPick}
               compare={compare}
               select={select}
               confirm={confirm}
+              cancel={() => {
+                if (state?.proposal)
+                  void dispatch({
+                    action: { type: "cancel", proposalId: state.proposal.id },
+                  });
+              }}
               openCatalog={() => openCatalog()}
             />
           </section>

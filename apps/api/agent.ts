@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { Agent } from "../../packages/agent/core.js";
 import { messageInput } from "../../packages/agent/contracts.js";
 import { AgentError } from "../../packages/agent/provider.js";
+import { renderQuotePdf } from "./quote-pdf.js";
 
 const sessionId = z.uuid();
 function credentials(req: Request) {
@@ -50,6 +51,37 @@ export function agentRoutes(agent: Agent, traceEnabled: boolean) {
         requestId === undefined ? undefined : z.uuid().parse(requestId),
       ),
     );
+  });
+  router.post("/sessions/:id/quote/:proposalId/pdf", async (req, res) => {
+    const key = credentials(req);
+    const proposalId = z.uuid().parse(req.params.proposalId);
+    const { customer } = z
+      .strictObject({ customer: z.string().trim().min(1).max(150).optional() })
+      .parse(req.body ?? {});
+    function currentDraft() {
+      const { state } = agent.read(...key);
+      if (
+        !state.proposal?.confirmed ||
+        state.proposal.id !== proposalId ||
+        !state.quote ||
+        state.quote.proposalId !== proposalId
+      )
+        throw new AgentError("QUOTE_NOT_CURRENT", 409);
+      return state.quote;
+    }
+    const quote = currentDraft();
+    const bytes = await renderQuotePdf(quote, customer).catch(() => {
+      throw new AgentError("QUOTE_EXPORT_UNAVAILABLE", 503);
+    });
+    currentDraft();
+    res
+      .set({
+        "Content-Type": "application/pdf",
+        "Content-Disposition":
+          'attachment; filename="quote-' + proposalId + '.pdf"',
+        "X-Content-Type-Options": "nosniff",
+      })
+      .send(bytes);
   });
   router.get("/sessions/:id/trace", (req, res) => {
     if (!traceEnabled) {

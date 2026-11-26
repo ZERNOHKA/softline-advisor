@@ -150,6 +150,7 @@ const searchArgs = z.strictObject({
   sku: short.optional(),
   vendor: short.optional(),
   category: id.optional(),
+  families: z.array(id).min(1).max(100).optional(),
   maxPriceMinor: money.optional(),
   currency: currency.optional(),
   availableOnly: z.boolean().default(false),
@@ -304,7 +305,7 @@ const registry = {
           appliedQuery: a.sku,
         };
       }
-      if (!a.q && !a.category && !a.vendor)
+      if (!a.q && !a.category && !a.vendor && !a.families)
         return { products: [], appliedQuery: null };
       const parsed = searchInput.parse({
         q: a.q,
@@ -326,14 +327,18 @@ const registry = {
       const expanded = a.q && expandQuery(a.q);
       const query = expanded ? { ...parsed, q: expanded } : parsed;
       const capacity =
-        a.minUsers === undefined ? null : search(c.db, query, a.minUsers);
+        a.minUsers === undefined
+          ? null
+          : search(c.db, query, a.minUsers, a.families);
       const result = capacity?.items.length
         ? capacity
         : (() => {
-            const alternative = expanded ? search(c.db, query) : null;
+            const alternative = expanded
+              ? search(c.db, query, undefined, a.families)
+              : null;
             return alternative?.items.length
               ? alternative
-              : search(c.db, parsed);
+              : search(c.db, parsed, undefined, a.families);
           })();
       return {
         products: result.items.map((p) => fromRow(c.db, p, c.source)),
@@ -482,7 +487,13 @@ const registry = {
             ];
       return {
         status: "LOCAL_ONLY",
-        summary: "Обращение по каталогу · " + c.state.primary,
+        summary:
+          [
+            c.state.fields.purpose,
+            c.state.fields.product,
+            c.state.fields.sku,
+          ].find((field) => field?.origin === "CLIENT" && field.value)?.value ??
+          "Запрос по каталогу программного обеспечения",
         reason: a.reason,
         requirements: c.state.fields,
         candidateIds: c.state.found,
@@ -510,6 +521,7 @@ const registry = {
       return {
         status: "LOCAL_DRAFT",
         proposalId: proposal.id,
+        createdAt: new Date().toISOString(),
         scope: "OFFER_SELECTION",
         totalMinor: null,
         reviewRequired: true,
@@ -522,6 +534,7 @@ const registry = {
             throw new AgentError("OFFER_NOT_QUOTE_ELIGIBLE", 409);
           return {
             offerId,
+            sku: p.sku,
             name: p.name,
             unitPriceMinor: p.priceMinor,
             currency: p.currency,

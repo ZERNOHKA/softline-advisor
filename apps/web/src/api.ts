@@ -25,7 +25,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function responseFor(path: string, init: RequestInit = {}) {
   let response: globalThis.Response;
   try {
     response = await fetch(path, {
@@ -36,8 +36,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   } catch {
     throw new ApiError("NETWORK");
   }
-  const body: unknown = await response.json().catch(() => null);
-  if (!response.ok)
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => null);
     throw new ApiError(
       body &&
         typeof body === "object" &&
@@ -47,6 +47,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
         : "HTTP_ERROR",
       response.status,
     );
+  }
+  return response;
+}
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await responseFor(path, init);
+  const body: unknown = await response.json().catch(() => null);
   if (body === null || typeof body !== "object")
     throw new ApiError("INVALID_RESPONSE", response.status);
   return body as T;
@@ -91,6 +97,28 @@ export const api = {
     request<{ events: Trace[] }>(sessionPath(session) + "/trace", {
       headers: bearer(session),
     }),
+  quotePdf: async (
+    session: SessionKey,
+    proposalId: string,
+    customer: string,
+  ) => {
+    const response = await responseFor(
+      sessionPath(session) +
+        "/quote/" +
+        encodeURIComponent(proposalId) +
+        "/pdf",
+      {
+        method: "POST",
+        headers: { ...bearer(session), "Content-Type": "application/json" },
+        body: JSON.stringify(customer ? { customer } : {}),
+      },
+    );
+    if (
+      response.headers.get("Content-Type")?.split(";")[0] !== "application/pdf"
+    )
+      throw new ApiError("QUOTE_EXPORT_UNAVAILABLE", response.status);
+    return response.blob();
+  },
   search: (q: string, page: number) =>
     request<SearchResult>(
       "/api/products/search?" +
@@ -110,6 +138,10 @@ export function friendlyError(error: unknown) {
     return "Ответ занял слишком много времени. Повторите запрос или продолжите в каталоге.";
   if (code === "LLM_NOT_CONFIGURED")
     return "Консультант сейчас недоступен. Поиск по артикулу и каталог работают.";
+  if (code === "QUOTE_NOT_CURRENT")
+    return "Этот черновик устарел. Согласуйте позиции заново.";
+  if (code === "QUOTE_EXPORT_UNAVAILABLE")
+    return "Не удалось сформировать PDF. Черновик остаётся в диалоге.";
   if (
     ["LLM_RATE_LIMIT", "LLM_QUEUE_FULL", "AGENT_BUSY"].includes(code) ||
     (error instanceof ApiError && error.status === 429)

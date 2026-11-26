@@ -124,6 +124,7 @@ export type Check = {
 };
 export type Candidate = {
   product: Card;
+  subject?: import("./retrieval-scope.js").Subject;
   status: "MATCH" | "MISMATCH" | "UNKNOWN" | "CONFLICT";
   checks: Check[];
   licensing: LicenseFact[];
@@ -141,6 +142,7 @@ export const action = z.discriminatedUnion("type", [
     proposalId: z.uuid(),
   }),
   z.strictObject({ type: z.literal("handoff") }),
+  z.strictObject({ type: z.literal("cancel"), proposalId: z.uuid() }),
 ]);
 export const messageInput = z.union([
   z.strictObject({ text: z.string().trim().min(1).max(2000) }),
@@ -249,11 +251,13 @@ export type HandoffReason = z.infer<typeof handoffReasons>;
 export const quote = z.strictObject({
   status: z.literal("LOCAL_DRAFT"),
   proposalId: z.uuid(),
+  createdAt: z.iso.datetime().optional(),
   scope: z.literal("OFFER_SELECTION"),
   lines: z
     .array(
       z.strictObject({
         offerId: id,
+        sku: z.string().max(120).nullable().optional(),
         name: z.string(),
         unitPriceMinor: money,
         currency,

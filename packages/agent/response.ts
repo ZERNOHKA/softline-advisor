@@ -13,6 +13,7 @@ import { agreementBlocked } from "./policy.js";
 import type { KnowledgeHit, KnowledgeResult } from "../knowledge/search.js";
 export function inputText(value: z.infer<typeof action>) {
   if (value.type === "handoff") return "Запрос передачи специалисту";
+  if (value.type === "cancel") return "Отмена согласования";
   return (
     (value.type === "select" ? "Выбор " : "Подтверждение ") +
     value.offerIds.join(", ")
@@ -205,6 +206,7 @@ export function compose(state: State, content: Content): Response {
     nextActions: [
       ...(state.pending.length ? ["reply"] : []),
       ...(state.phase === "AWAIT_CONFIRMATION" ? ["confirm"] : []),
+      ...(state.proposal ? ["cancel"] : []),
       ...(canSelect &&
       state.phase !== "AWAIT_CONFIRMATION" &&
       state.phase !== "QUOTE_READY"

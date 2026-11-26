@@ -1,5 +1,5 @@
-import { mkdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 const shots = process.env.STAGE04_SCREENSHOTS;
@@ -10,6 +10,72 @@ const card = (page: Page, id: string) =>
 const history = (page: Page) => page.getByRole("log");
 const qualifiers = (page: Page) => page.getByLabel("Уточняющие вопросы");
 const sku = "L16-02SWS701";
+
+test("download current PDF, reject another session and cancel; save a local handoff", async ({
+  page,
+}) => {
+  await openWorkspace(page);
+  await findSku(page);
+  await card(page, "413898").getByRole("button", { name: "Выбрать" }).click();
+  await expect(
+    page.getByRole("button", { name: "Подтвердить выбор" }),
+  ).toBeVisible();
+  const bearer = await page.evaluate(() =>
+    JSON.parse(sessionStorage.getItem("softline-advisor.session") ?? "null"),
+  );
+  const base = new URL(page.url()).origin + "/api/agent/sessions";
+  const auth = { Authorization: "Bearer " + bearer.token };
+  const pending = await (
+    await page.request.get(base + "/" + bearer.id, { headers: auth })
+  ).json();
+  const pdfUrl =
+    base + "/" + bearer.id + "/quote/" + pending.state.proposal.id + "/pdf";
+  const before = await page.request.post(pdfUrl, { headers: auth, data: {} });
+  expect(before.status()).toBe(409);
+  await page.getByRole("button", { name: "Подтвердить выбор" }).click();
+  await page
+    .getByRole("textbox", { name: "Заказчик (необязательно)" })
+    .fill("ООО «Пример»");
+  const saved = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Скачать PDF" }).click();
+  const pdf = await saved;
+  expect(pdf.suggestedFilename()).toMatch(/^quote-[a-f0-9-]+\.pdf$/);
+  const example = process.env.STAGE05_PDF_EXAMPLE;
+  if (example) {
+    mkdirSync(dirname(resolve(example)), { recursive: true });
+    await pdf.saveAs(resolve(example));
+  }
+  expect(
+    readFileSync(await pdf.path())
+      .subarray(0, 5)
+      .toString(),
+  ).toBe("%PDF-");
+  const other = await (await page.request.post(base)).json();
+  const refused = await page.request.post(pdfUrl, {
+    headers: { Authorization: "Bearer " + other.token },
+    data: {},
+  });
+  expect(refused.status()).toBe(404);
+  await page.getByRole("button", { name: "Отменить согласование" }).click();
+  await expect(page.getByRole("button", { name: "Скачать PDF" })).toHaveCount(
+    0,
+  );
+  expect(
+    (await page.request.post(pdfUrl, { headers: auth, data: {} })).status(),
+  ).toBe(409);
+
+  await page.getByRole("button", { name: "К специалисту" }).click();
+  const packet = page.getByLabel("Пакет для специалиста");
+  await expect(packet).toContainText("Заявка ещё не отправлена");
+  const exportEvent = page.waitForEvent("download");
+  await packet.getByRole("button", { name: "Сохранить пакет JSON" }).click();
+  const handoff = await exportEvent;
+  const body = JSON.parse(readFileSync(await handoff.path(), "utf8"));
+  expect(body.status).toBe("LOCAL_ONLY");
+  expect(body.candidates).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: "413898" })]),
+  );
+});
 
 async function shot(page: Page, filename: string) {
   if (!shots) return;
