@@ -4,12 +4,21 @@ import { decide, type Decision } from "./decision.js";
 import { AgentError } from "./provider.js";
 import type { WorkerResult } from "./worker-client.js";
 
-const { catalog, job } = workerData as { catalog: string; job: Decision };
+const { catalog, job, knowledgePath } = workerData as {
+  catalog: string;
+  job: Decision;
+  knowledgePath?: string;
+};
 const send = (value: WorkerResult) => parentPort!.postMessage(value);
 try {
   const db = openCatalog(catalog);
   try {
-    const reply = decide(db, job, (active) => send({ type: "tool", active }));
+    const reply = decide(
+      db,
+      job,
+      (active) => send({ type: "tool", active }),
+      knowledgePath,
+    );
     send({ type: "result", reply, state: job.state, events: job.events });
   } finally {
     db.close();

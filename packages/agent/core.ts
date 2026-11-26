@@ -11,6 +11,7 @@ import { decide, type Decision } from "./decision.js";
 import { decideInWorker } from "./worker-client.js";
 import { AgentError, redact, type Provider } from "./provider.js";
 import type { Sessions } from "./store.js";
+import { accumulate, turnMetrics } from "./metrics.js";
 
 const localActions =
   /^выбираю (?:id[: ]+)?([a-z0-9_-]+(?:\s*,\s*[a-z0-9_-]+){0,2})[.!]?$/iu;
@@ -22,10 +23,13 @@ export class Agent {
     readonly sessions: Sessions,
     readonly provider: Provider | null,
     readonly catalogPath?: string,
+    readonly knowledgePath?: string,
+    readonly tariff?: import("./metrics.js").Tariff,
   ) {}
   private async decide(job: Decision) {
-    if (!this.catalogPath) return decide(this.db, job);
-    return decideInWorker(this.catalogPath, job);
+    if (!this.catalogPath)
+      return decide(this.db, job, undefined, this.knowledgePath);
+    return decideInWorker(this.catalogPath, job, this.knowledgePath);
   }
   read(id: string, token: string) {
     const row = this.sessions.read(id, token);
@@ -57,6 +61,7 @@ export class Agent {
     state.phase = "UNDERSTAND";
     events.push({ event: "phase", phase: "UNDERSTAND" });
     const start = performance.now();
+    const startedAt = Date.now();
     try {
       let action = "action" in input ? input.action : null;
       const text = "text" in input ? redact(input.text) : null;
@@ -89,6 +94,18 @@ export class Agent {
       }
       const decision = { state, events, action, extraction, text };
       const result = await this.decide(decision);
+      result.metrics = turnMetrics(
+        events,
+        Math.round(performance.now() - start),
+        result.evaluations.length || result.products.length,
+        this.tariff,
+      );
+      state.metrics = accumulate(
+        previous.metrics,
+        result.metrics,
+        startedAt,
+        result,
+      );
       state.last = result;
       if (result.quote) state.quote = result.quote;
       if (result.handoff) state.handoff = result.handoff;
@@ -119,7 +136,20 @@ export class Agent {
           attempts: err.attempts,
           elapsedMs: Math.round(performance.now() - start),
         });
-        this.sessions.save(previous, previous.revision, [...trace, ...events]);
+        const metrics = turnMetrics(
+          events,
+          Math.round(performance.now() - start),
+          0,
+          this.tariff,
+        );
+        this.sessions.save(
+          {
+            ...previous,
+            metrics: accumulate(previous.metrics, metrics, startedAt),
+          },
+          previous.revision,
+          [...trace, ...events],
+        );
       }
       throw err;
     } finally {

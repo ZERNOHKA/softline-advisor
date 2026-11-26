@@ -1,4 +1,7 @@
 import { z } from "zod";
+import type { KnowledgeHit, KnowledgeResult } from "../knowledge/search.js";
+import type { LicenseFact } from "./licensing.js";
+import type { DialogMetrics, TurnMetrics } from "./metrics.js";
 export const intents = z.enum([
   "PRODUCT_LOOKUP",
   "PRODUCT_RECOMMENDATION",
@@ -31,12 +34,28 @@ export const requirements = z.strictObject({
   edition: short,
   version: short,
   purpose: short,
-  licensing: z.enum(["new", "renewal", "upgrade"]),
+  licensing: z.enum(["new", "renewal", "upgrade", "expansion"]),
   term: short,
   users: quantity,
   employees: quantity,
   devices: quantity,
   servers: quantity,
+  cores: quantity,
+  objects: quantity,
+  architecture: short,
+  fulfilment: short,
+  russianRegistry: z.literal(true),
+  alternative: z.literal(true),
+  needs: z
+    .array(
+      z.strictObject({
+        purpose: short,
+        query: short,
+        required: z.array(facet).max(4),
+      }),
+    )
+    .min(2)
+    .max(3),
   units: quantity,
   unitType: z.enum(["user", "device", "server", "license", "item", "other"]),
   os: short,
@@ -99,14 +118,15 @@ export type Card = z.infer<typeof card>;
 export type Check = {
   key: string;
   mandatory: boolean;
-  status: "MATCH" | "MISMATCH" | "UNKNOWN" | "NOT_APPLICABLE";
+  status: "MATCH" | "MISMATCH" | "UNKNOWN" | "CONFLICT" | "NOT_APPLICABLE";
   reason: string;
   evidence: Evidence[];
 };
 export type Candidate = {
   product: Card;
-  status: "MATCH" | "MISMATCH" | "UNKNOWN";
+  status: "MATCH" | "MISMATCH" | "UNKNOWN" | "CONFLICT";
   checks: Check[];
+  licensing: LicenseFact[];
 };
 export const ids = z
   .array(id)
@@ -245,6 +265,18 @@ export type Handoff = {
   confirmed: boolean;
 };
 export type Response = {
+  knowledge?: KnowledgeResult & {
+    confirmed: KnowledgeHit[];
+    conflicts?: string[];
+  };
+  resolution?: {
+    status: "FULL" | "PARTIAL" | "CLARIFICATION" | "SPECIALIST" | "UNRESOLVED";
+    solved: string[];
+    open: string[];
+  };
+  needs?: { purpose: string; candidateIds: string[]; checked: Candidate[] }[];
+  alternative?: { anchorId: string | null; candidateIds: string[] } | null;
+  metrics?: TurnMetrics;
   text: string;
   type:
     | "CLARIFICATION"
@@ -280,6 +312,7 @@ export type Comparison = {
   }[];
 };
 export type State = {
+  metrics?: DialogMetrics;
   id: string;
   revision: number;
   turn: number;

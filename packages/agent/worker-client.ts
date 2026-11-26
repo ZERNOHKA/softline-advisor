@@ -11,10 +11,11 @@ export type WorkerResult =
 export function decideInWorker(
   catalog: string,
   job: Decision,
+  knowledgePath?: string,
 ): Promise<Response> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./worker.js", import.meta.url), {
-      workerData: { catalog, job },
+      workerData: { catalog, job, knowledgePath },
       env: {},
       execArgv: [],
     });

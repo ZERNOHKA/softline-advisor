@@ -10,6 +10,7 @@ import {
   configureProvider,
 } from "../../packages/agent/provider.js";
 import { Sessions } from "../../packages/agent/store.js";
+import { readTariff } from "../../packages/agent/metrics.js";
 const port = z.coerce
   .number()
   .int()
@@ -30,6 +31,8 @@ try {
     sessions,
     configureProvider(process.env),
     catalogPath,
+    resolve(process.env.KNOWLEDGE_DB ?? "data/processed/knowledge.sqlite"),
+    readTariff(process.env),
   );
   const diagnostics =
     process.env.AGENT_TRACE_ENABLED === "true" &&

@@ -22,6 +22,12 @@ import {
 import { AgentError } from "./provider.js";
 import { compose } from "./response.js";
 import { activeSource, ToolRunner } from "./tools.js";
+import {
+  approvedFacts,
+  knowledgeRequest,
+  type KnowledgeResult,
+} from "../knowledge/search.js";
+import { normalize } from "../core/input.js";
 
 const retrievalIntents = [
   "PRODUCT_LOOKUP",
@@ -45,6 +51,7 @@ export function decide(
   db: DatabaseSync,
   { state, events, action, extraction, text }: Decision,
   onTool?: (active: boolean) => void,
+  knowledgePath?: string,
 ): Response {
   const phase = (next: State["phase"]) => {
     state.phase = next;
@@ -75,6 +82,7 @@ export function decide(
       allowedIds,
       authorizeQuote: false,
       trace: events,
+      knowledgePath,
     };
     const tools = new ToolRunner(context, onTool);
     if (action) {
@@ -200,7 +208,18 @@ export function decide(
     let searched = false;
     const queryRank = new Map<string, number>();
     let comparison: Response["comparison"] = null;
-    let knowledge = false;
+    let knowledge: KnowledgeResult | undefined;
+    const rawText = text ?? "";
+    const knowledgeQuery = rawText.trim().slice(0, 120);
+    const requested = knowledgeRequest(rawText);
+    const independentQuestions =
+      /индивидуальн.{0,18}(?:скидк|цен|услов)|спецуслов|персональн.{0,14}скидк/u.test(
+        normalize(rawText),
+      );
+    const requestedNeeds = effective(state.fields, "needs");
+    const alternativeMode = effective(state.fields, "alternative");
+    const needs: NonNullable<Response["needs"]> = [];
+    let alternative: Response["alternative"] = null;
     const add = (p: Card) => {
       allowedIds.add(p.id);
       if (!eligible.some((x) => x.id === p.id) && eligible.length < 12)
@@ -230,11 +249,89 @@ export function decide(
       });
     };
     const wantsProducts = intents.some((i) => retrievalIntents.includes(i));
-    if (sku && wantsProducts) lookup(undefined, 12);
+    if (sku && wantsProducts && !alternativeMode && !requestedNeeds)
+      lookup(undefined, 12);
+    if (requestedNeeds) {
+      for (const need of requestedNeeds) {
+        const result = tools.run("search_products", {
+          q: need.query,
+          limit: 4,
+          availableOnly: true,
+          ...(budget && currency ? { currency, maxPriceMinor: budget } : {}),
+        });
+        const fields = {
+          ...state.fields,
+          purpose: {
+            value: need.purpose,
+            origin: "CLIENT" as const,
+            turn: state.turn,
+          },
+        };
+        delete fields.sku;
+        delete fields.product;
+        if (need.required.length)
+          fields.required = {
+            value: [
+              ...(effective(state.fields, "required") ?? []),
+              ...need.required,
+            ],
+            origin: "CLIENT",
+            turn: state.turn,
+          };
+        const checked = result.products.map((p) => evaluate(p, fields, true));
+        const screened = checked
+          .filter((c) => c.status !== "MISMATCH")
+          .sort(
+            (a, b) =>
+              Number(b.status === "MATCH") - Number(a.status === "MATCH"),
+          );
+        needs.push({
+          purpose: need.purpose,
+          candidateIds: screened.map((x) => x.product.id),
+          checked,
+        });
+        screened.slice(0, 1).forEach((x) => add(x.product));
+      }
+      searched = true;
+    } else if (alternativeMode && wantsProducts) {
+      const original =
+        sku || product
+          ? tools.run("search_products", { sku, q: product, limit: 3 }).products
+          : [];
+      const exact = original.find((p) => sku || p.rankTier === 2);
+      const reference =
+        exact ??
+        (original.length &&
+        original.every((p) => p.categoryId === original[0]?.categoryId)
+          ? original[0]
+          : undefined);
+      const categoryId = category ?? reference?.categoryId ?? undefined;
+      const purpose = effective(state.fields, "purpose");
+      const result = tools.run("search_products", {
+        q: purpose,
+        category: categoryId,
+        limit: 12,
+        availableOnly: true,
+        ...(recommend && (license === "renewal" || license === "upgrade")
+          ? { licensing: license }
+          : {}),
+        ...(budget && currency ? { currency, maxPriceMinor: budget } : {}),
+      });
+      const excluded = new Set(original.map((p) => p.id));
+      result.products
+        .filter(
+          (p) =>
+            !excluded.has(p.id) && (!reference?.sku || p.sku !== reference.sku),
+        )
+        .forEach(add);
+      alternative = { anchorId: reference?.id ?? null, candidateIds: [] };
+      appliedQuery = result.appliedQuery;
+      searched = true;
+    }
     for (const call of plan.tools) {
       switch (call.tool) {
         case "search_products":
-          if (!sku && wantsProducts)
+          if (!sku && wantsProducts && !requestedNeeds && !alternativeMode)
             lookup(
               call.args.q ?? product ?? effective(state.fields, "purpose"),
               comparable ? 3 : recommend ? 3 : 8,
@@ -249,12 +346,17 @@ export function decide(
           tools.run(call.tool, call.args);
           break;
         case "search_knowledge":
-          tools.run(call.tool, call.args);
-          knowledge = true;
+          if (!knowledge)
+            knowledge = tools.run("search_knowledge", {
+              q:
+                requested.topics.length && knowledgeQuery
+                  ? knowledgeQuery
+                  : call.args.q,
+            });
           break;
         case "get_product":
         case "get_product_variants": {
-          if (sku) break;
+          if (sku || requestedNeeds || alternativeMode) break;
           if (text?.split(/[\s,.;:!?]+/).includes(call.args.id))
             allowedIds.add(call.args.id);
           if (!allowedIds.has(call.args.id)) {
@@ -301,7 +403,14 @@ export function decide(
     ) {
       lookup(product ?? effective(state.fields, "purpose"));
     }
-    if (recommend && !eligible.length && !category && !sku) {
+    if (
+      recommend &&
+      !eligible.length &&
+      !category &&
+      !sku &&
+      !alternativeMode &&
+      !requestedNeeds
+    ) {
       for (const target of [...new Set(foundCategories)].slice(0, 2))
         lookup(undefined, 3, target);
     }
@@ -310,13 +419,36 @@ export function decide(
       (intents.includes("PURCHASE_CONDITIONS") ||
         intents.includes("PRODUCT_QUESTION"))
     ) {
-      tools.run("search_knowledge", {
-        q: "Условия покупки или документация продукта",
+      knowledge = tools.run("search_knowledge", {
+        q: knowledgeQuery || "Условия покупки или документация продукта",
       });
-      knowledge = true;
     }
+    const { confirmed, conflicts: knowledgeConflicts } = knowledge
+      ? approvedFacts(knowledge, rawText)
+      : { confirmed: [], conflicts: [] };
+    if (confirmed.length)
+      events.push({
+        event: "knowledge_evidence",
+        sources: confirmed.map((h) => h.bodyHash),
+        count: confirmed.length,
+      });
+    const missingDocumentation =
+      Boolean(knowledge) &&
+      (knowledgeConflicts.length > 0 ||
+        !confirmed.length ||
+        requested.topics.some((t) => !confirmed.some((h) => h.topic === t)));
     phase("EVALUATE");
-    const all = eligible.map((p) => evaluate(p, state.fields, recommend));
+    const matchFields = { ...state.fields };
+    if (alternativeMode) {
+      delete matchFields.sku;
+      delete matchFields.product;
+      delete matchFields.vendor;
+    }
+    const all = requestedNeeds
+      ? needs.flatMap((n) => n.checked)
+      : eligible.map((p) =>
+          evaluate(p, matchFields, recommend || Boolean(alternativeMode)),
+        );
     for (const entry of all)
       events.push({
         event: "evaluation",
@@ -332,6 +464,16 @@ export function decide(
       .sort(
         (a, b) =>
           Number(b.status === "MATCH") - Number(a.status === "MATCH") ||
+          Number(
+            b.checks.some(
+              (c) => c.reason === "FEED_REGISTRY_NUMBER_UNVERIFIED",
+            ),
+          ) -
+            Number(
+              a.checks.some(
+                (c) => c.reason === "FEED_REGISTRY_NUMBER_UNVERIFIED",
+              ),
+            ) ||
           b.checks.filter((c) => !c.mandatory && c.status === "MATCH").length -
             a.checks.filter((c) => !c.mandatory && c.status === "MATCH")
               .length ||
@@ -340,8 +482,15 @@ export function decide(
               (queryRank.get(b.product.id) ?? 0)
             : 0),
       );
-    const displayed = sku ? ordered : ordered.slice(0, 3);
-    const products = displayed.map((e) => e.product);
+    const displayed = requestedNeeds
+      ? eligible.flatMap((p) => all.find((e) => e.product.id === p.id) ?? [])
+      : sku && !alternativeMode
+        ? ordered
+        : ordered.slice(0, 3);
+    const products = [
+      ...new Map(displayed.map((e) => [e.product.id, e.product])).values(),
+    ];
+    if (alternative) alternative.candidateIds = products.map((p) => p.id);
     if (searched || eligible.length || wantsProducts)
       state.found = products.map((p) => p.id);
     if (comparable && !comparison && products.length >= 2)
@@ -364,7 +513,8 @@ export function decide(
       });
       costStatus = cost.status;
     }
-    if (!state.pending.length) {
+    if (independentQuestions) reason = "SPECIAL_CONDITIONS";
+    if (!state.pending.length && !reason) {
       if (Object.values(state.fields).some((f) => f.origin === "CONFLICT"))
         reason = "INSUFFICIENT_INFORMATION";
       else if (
@@ -372,7 +522,7 @@ export function decide(
         intents.includes("LICENSE_UPGRADE")
       )
         reason = "LICENSING_UNVERIFIED";
-      else if (intents.includes("PURCHASE_CONDITIONS") && knowledge)
+      else if (intents.includes("PURCHASE_CONDITIONS") && missingDocumentation)
         reason = "SPECIAL_CONDITIONS";
       else if (
         intents.includes("QUOTE_REQUEST") &&
@@ -383,21 +533,30 @@ export function decide(
       else if (
         recommend &&
         products.length > 0 &&
-        ordered.every((e) => e.status === "UNKNOWN")
+        ordered.every((e) => e.status !== "MATCH")
       )
         reason = "COMPATIBILITY_UNVERIFIED";
     }
+    const contextReply = {
+      products,
+      evaluations: all,
+      comparison,
+      knowledge,
+      confirmed,
+      knowledgeConflicts,
+      missingDocumentation,
+      appliedQuery,
+      costStatus,
+      needs,
+      alternative,
+      specialConditions: independentQuestions,
+      helpful: plan.wording === "helpful",
+    };
     if (reason) {
       phase("ESCALATE");
       return compose(state, {
-        products,
-        evaluations: all,
-        comparison,
+        ...contextReply,
         handoff: tools.run("prepare_handoff", { reason }),
-        knowledge,
-        appliedQuery,
-        costStatus,
-        helpful: plan.wording === "helpful",
       });
     }
     phase(
@@ -407,16 +566,10 @@ export function decide(
           ? recommend
             ? "RECOMMEND"
             : "ANSWER"
-          : "COMPLETE",
+          : confirmed.length
+            ? "ANSWER"
+            : "COMPLETE",
     );
-    return compose(state, {
-      products,
-      evaluations: all,
-      comparison,
-      knowledge,
-      appliedQuery,
-      costStatus,
-      helpful: plan.wording === "helpful",
-    });
+    return compose(state, contextReply);
   });
 }

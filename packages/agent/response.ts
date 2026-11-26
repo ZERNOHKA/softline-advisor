@@ -10,6 +10,7 @@ import type {
 } from "./contracts.js";
 import type { z } from "zod";
 import { agreementBlocked } from "./policy.js";
+import type { KnowledgeHit, KnowledgeResult } from "../knowledge/search.js";
 export function inputText(value: z.infer<typeof action>) {
   if (value.type === "handoff") return "Запрос передачи специалисту";
   return (
@@ -23,11 +24,84 @@ type Content = {
   comparison?: Comparison | null;
   handoff?: Handoff;
   quote?: Quote;
-  knowledge?: boolean;
+  knowledge?: KnowledgeResult | undefined;
+  confirmed?: KnowledgeHit[];
+  knowledgeConflicts?: string[];
+  missingDocumentation?: boolean;
+  needs?: Response["needs"];
+  alternative?: Response["alternative"];
+  specialConditions?: boolean;
   appliedQuery?: string | null | undefined;
   costStatus?: string | undefined;
   helpful?: boolean;
 };
+function resolution(
+  state: State,
+  c: Content,
+): NonNullable<Response["resolution"]> {
+  const solved = new Set<string>(),
+    open = new Set<string>();
+  const products = c.products ?? [];
+  for (const h of c.confirmed ?? [])
+    if (h.topic) solved.add("knowledge:" + h.topic);
+  const intents = [state.primary, ...state.secondary];
+  const match = (c.evaluations ?? []).some(
+    (e) => e.status === "MATCH" && products.some((p) => p.id === e.product.id),
+  );
+  if (intents.includes("PRODUCT_LOOKUP") && match) solved.add("product");
+  if (intents.includes("PRICE_REQUEST")) {
+    if (products.some((p) => p.priceStatus === "LISTED" && p.currency))
+      solved.add("listed_price");
+    if (
+      !products.length ||
+      products.some((p) => p.priceStatus !== "LISTED" || !p.currency)
+    )
+      open.add("price_confirmation");
+  }
+  if (intents.includes("AVAILABILITY_REQUEST")) {
+    if (products.some((p) => p.available !== null))
+      solved.add("feed_availability");
+    if (!products.length || products.some((p) => p.available === null))
+      open.add("availability");
+  }
+  if (c.comparison) solved.add("catalog_comparison");
+  if (c.quote) solved.add("selection_confirmed");
+  if (intents.includes("PRODUCT_RECOMMENDATION")) {
+    if (match && !c.alternative && !c.needs?.length) solved.add("catalog_fit");
+    else open.add("catalog_fit");
+  }
+  if (
+    intents.includes("LICENSE_RENEWAL") ||
+    intents.includes("LICENSE_UPGRADE") ||
+    c.costStatus === "LICENSING_UNVERIFIED"
+  )
+    open.add("license_entitlement");
+  if (c.needs?.length) open.add("bundle_compatibility");
+  if (c.alternative) open.add("alternative_verification");
+  if (c.missingDocumentation) open.add("documented_answer");
+  if (c.specialConditions) open.add("individual_conditions");
+  if (c.handoff) open.add(c.handoff.reason);
+  for (const q of state.pending) open.add(q.key);
+  for (const e of c.evaluations ?? []) {
+    if (!products.some((p) => p.id === e.product.id)) continue;
+    for (const x of e.checks)
+      if (x.mandatory && (x.status === "UNKNOWN" || x.status === "CONFLICT"))
+        open.add(x.key);
+  }
+  return {
+    status: solved.size
+      ? open.size
+        ? "PARTIAL"
+        : "FULL"
+      : c.handoff
+        ? "SPECIALIST"
+        : state.pending.length
+          ? "CLARIFICATION"
+          : "UNRESOLVED",
+    solved: [...solved],
+    open: [...open],
+  };
+}
 export function compose(state: State, content: Content): Response {
   const products = content.products ?? [];
   const warnings: string[] = [];
@@ -43,9 +117,28 @@ export function compose(state: State, content: Content): Response {
     warnings.push(
       "По части обязательных требований подтверждений недостаточно.",
     );
-  if (content.knowledge)
+  if (content.missingDocumentation)
     warnings.push(
       "Для этого вопроса пока нет подтверждённого документального источника.",
+    );
+  if (
+    content.evaluations?.some((e) => e.status === "CONFLICT") ||
+    content.knowledgeConflicts?.length
+  )
+    warnings.push(
+      "Источники противоречат друг другу. Условие требует проверки.",
+    );
+  if (content.needs?.length)
+    warnings.push(
+      "Подбор разбит на задачи. Совместимость компонентов и итоговая спецификация требуют проверки.",
+    );
+  if (content.alternative)
+    warnings.push(
+      "Кандидаты для сравнения. Эквивалентность исходному продукту требует проверки.",
+    );
+  if (state.fields.russianRegistry?.value)
+    warnings.push(
+      "Происхождение или действующую запись в реестре нужно проверять по официальному реестру.",
     );
   if (
     content.costStatus === "LICENSING_UNVERIFIED" ||
@@ -82,7 +175,9 @@ export function compose(state: State, content: Content): Response {
             : "Найдены предложения в каталоге."
           : state.pending.length
             ? "Для подбора нужно уточнение."
-            : "В проверенной выдаче нет подтверждённых подходящих предложений.";
+            : content.confirmed?.length
+              ? "Найдены подтверждённые сведения в справке."
+              : "В проверенной выдаче нет подтверждённых подходящих предложений.";
   const correction =
     content.appliedQuery &&
     !state.fields.sku &&
@@ -100,7 +195,12 @@ export function compose(state: State, content: Content): Response {
         ),
     ) && !agreementBlocked(state);
   return {
-    text: intro + correction,
+    text:
+      intro +
+      correction +
+      (content.confirmed?.length
+        ? "\n\n" + content.confirmed.map((h) => h.text).join("\n\n")
+        : ""),
     type,
     phase: state.phase,
     questions: state.pending,
@@ -125,5 +225,17 @@ export function compose(state: State, content: Content): Response {
     quoteReady: !!(content.quote ?? state.quote),
     proposal: state.proposal,
     appliedQuery: content.appliedQuery ?? null,
+    ...(content.knowledge
+      ? {
+          knowledge: {
+            ...content.knowledge,
+            confirmed: content.confirmed ?? [],
+            conflicts: content.knowledgeConflicts ?? [],
+          },
+        }
+      : {}),
+    ...(content.needs?.length ? { needs: content.needs } : {}),
+    ...(content.alternative ? { alternative: content.alternative } : {}),
+    resolution: resolution(state, content),
   };
 }

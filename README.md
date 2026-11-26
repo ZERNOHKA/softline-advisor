@@ -17,6 +17,10 @@ npm.cmd start
 
 В другом терминале запустите `npm.cmd run agent`. Вводите обычные сообщения. Для согласования можно написать «выбираю 413898», затем «подтверждаю выбор», если позиция присутствует в выдаче. Команды `/new`, `/sources`, `/trace`, `/reset` и `/quit` управляют инженерной сессией. Для `/trace` требуется `AGENT_TRACE_ENABLED=true` при локальном адресе сервера. Статус `/api/agent/status` показывает конфигурацию. Сессии записываются в отдельный `data/processed/agent.sqlite`.
 
+Для документальных ответов импортируйте проверенные заметки командой `npm.cmd run knowledge:import -- --manifest knowledge/reviewed.json`. Отдельная база `data/processed/knowledge.sqlite` поддерживает версии и полнотекстовый поиск. В API поле `knowledge.confirmed` содержит использованные фрагменты, `resolution` разделяет решённые и открытые части, а `metrics` содержит замеры. Для проверки настроенного провайдера выполните `npm.cmd run llm:smoke -- --check`, для синтетических диалогов — `npm.cmd run llm:smoke`. Команды отправляют запросы только после установки `AGENT_LLM_SMOKE_ALLOWED=true` и включения самого адаптера.
+
+[Итог STAGE 03](docs/STAGE_03_REPORT.md) · [База знаний](docs/KNOWLEDGE_BASE.md) · [Лицензирование](docs/LICENSING_MODEL.md) · [Оценка поиска](docs/RETRIEVAL_EVALUATION.md) · [Экономика](docs/ECONOMICS_MODEL.md)
+
 Подтверждённый выбор создаёт локальный черновик. Доступность относится к дате фида, нулевая цена требует уточнения, стоимость покупки требует правил лицензирования. Передача специалисту формирует пакет со статусом `LOCAL_ONLY`.
 
 [Отчёт STAGE 02](docs/STAGE_02_REPORT.md) · [API агента](docs/AGENT_API.md) · [Устройство ядра](docs/AGENT_ARCHITECTURE.md) · [Данные сессии](docs/AGENT_DATA_MODEL.md) · [Правила решений](docs/AGENT_DECISION_POLICY.md) · [Инструменты](docs/AGENT_TOOLS.md)

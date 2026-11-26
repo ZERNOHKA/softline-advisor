@@ -36,6 +36,10 @@ const formatPrice = (price: number) =>
   );
 function print(reply: AgentResponse) {
   console.log(reply.phase + " · " + reply.text);
+  for (const source of reply.knowledge?.confirmed ?? [])
+    console.log(
+      "  " + source.heading + " · " + source.url + " · " + source.observedAt,
+    );
   for (const p of reply.products) {
     console.log(
       p.id,

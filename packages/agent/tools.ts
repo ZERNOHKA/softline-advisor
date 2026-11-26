@@ -21,6 +21,8 @@ import {
   type Trace,
 } from "./contracts.js";
 import { AgentError } from "./provider.js";
+import { knowledgeOutput, searchKnowledge } from "../knowledge/search.js";
+import { expandQuery } from "../core/query.js";
 
 export type Source = { date: string | null; hash: string };
 export function activeSource(db: DatabaseSync): Source {
@@ -123,6 +125,7 @@ function fromRow(db: DatabaseSync, row: Row, src: Source): Card {
   });
 }
 type RegistryContext = {
+  knowledgePath?: string | undefined;
   licensingRules?: readonly z.infer<typeof licensingRule>[];
   db: DatabaseSync;
   source: Source;
@@ -319,7 +322,13 @@ const registry = {
           ? {}
           : { maxPrice: dollars(a.maxPriceMinor), currency: a.currency }),
       });
-      const result = search(c.db, parsed);
+      const expanded = a.q && expandQuery(a.q);
+      const alternative = expanded
+        ? search(c.db, { ...parsed, q: expanded })
+        : null;
+      const result = alternative?.items.length
+        ? alternative
+        : search(c.db, parsed);
       return {
         products: result.items.map((p) => fromRow(c.db, p, c.source)),
         appliedQuery: result.appliedQuery,
@@ -383,14 +392,9 @@ const registry = {
   ),
   search_knowledge: define(
     z.strictObject({ q: short }),
-    z.strictObject({
-      status: z.literal("NO_VERIFIED_CORPUS"),
-      documents: z.tuple([]),
-    }),
-    (): { status: "NO_VERIFIED_CORPUS"; documents: [] } => ({
-      status: "NO_VERIFIED_CORPUS",
-      documents: [],
-    }),
+    knowledgeOutput,
+    (a, c) => searchKnowledge(c.knowledgePath, a.q),
+    (r) => r.documents.length,
   ),
   calculate_cost: define(
     z.strictObject({

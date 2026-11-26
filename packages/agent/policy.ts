@@ -1,5 +1,13 @@
 import { normalize, skuKey } from "../core/input.js";
 import {
+  kindValue,
+  licensing,
+  licenseConflict,
+  termValue,
+  type LicenseKey,
+} from "./licensing.js";
+import { expandQuery } from "../core/query.js";
+import {
   keys,
   type Card,
   type Candidate,
@@ -33,7 +41,10 @@ export function merge(state: State, result: Interpretation) {
   );
   if (newIdentity) {
     const hadIdentity =
-      effective(fields, "product") || effective(fields, "sku");
+      effective(fields, "product") ||
+      effective(fields, "sku") ||
+      effective(fields, "needs") ||
+      effective(fields, "alternative");
     for (const key of [
       "product",
       "sku",
@@ -42,6 +53,8 @@ export function merge(state: State, result: Interpretation) {
       "edition",
       "version",
       "term",
+      "alternative",
+      "needs",
     ] as const) {
       if (hadIdentity && result.set[key] === undefined) delete fields[key];
     }
@@ -78,6 +91,10 @@ export function catalogCurrency(value: string | undefined) {
 export function agreementBlocked(state: State) {
   return (
     Object.values(state.fields).some((f) => f.origin === "CONFLICT") ||
+    Boolean(
+      effective(state.fields, "needs") ||
+      effective(state.fields, "alternative"),
+    ) ||
     state.pending.some((q) =>
       [
         "purpose",
@@ -111,6 +128,7 @@ export function evaluate(
   wantsAvailable: boolean,
 ): Candidate {
   const checks: Check[] = [];
+  const derived = licensing(product);
   const facts = (...names: string[]) =>
     product.evidence.filter(
       (e) =>
@@ -135,10 +153,23 @@ export function evaluate(
     evidence: Check["evidence"],
     titleHint = false,
   ) {
+    const normal =
+      key === "term"
+        ? (s: string) => termValue(s) ?? normalize(s)
+        : key === "licensing"
+          ? kindValue
+          : normalize;
+    const conflict = licenseConflict(
+      derived,
+      key === "licensing" ? "kind" : (key as LicenseKey),
+    );
+    if (conflict.length) {
+      add(key, mandatory, "CONFLICT", "CONTRADICTING_SOURCES", conflict);
+      return;
+    }
     const match = evidence.filter(
       (e) =>
-        typeof e.rawValue === "string" &&
-        normalize(e.rawValue) === normalize(value),
+        typeof e.rawValue === "string" && normal(e.rawValue) === normal(value),
     );
     if (match.length) {
       add(key, mandatory, "MATCH", "CATALOG_ATTRIBUTE", match);
@@ -180,7 +211,9 @@ export function evaluate(
     );
   const title = effective(fields, "product");
   if (title && !sku) {
-    const words = normalize(title).split(" ").filter(Boolean);
+    const words = (expandQuery(title) ?? normalize(title))
+      .split(" ")
+      .filter(Boolean);
     const hit =
       words.length > 0 &&
       words.every((w) =>
@@ -195,6 +228,8 @@ export function evaluate(
     );
   }
   const cat = effective(fields, "category");
+  if (effective(fields, "alternative") && !effective(fields, "purpose"))
+    add("purpose", true, "UNKNOWN", "ALTERNATIVE_PURPOSE_NOT_ESTABLISHED");
   if (cat)
     add(
       "category",
@@ -220,10 +255,38 @@ export function evaluate(
         true,
         value,
         attrib(...facetNames[key]),
-        normalize(product.name).includes(normalize(value)),
+        derived.some((d) => d.key === key && d.basis === "TITLE_HINT") ||
+          normalize(product.name).includes(normalize(value)),
       );
   }
   const infrastructure = effective(fields, "infrastructure");
+  for (const key of ["architecture", "fulfilment"] as const) {
+    const value = effective(fields, key);
+    if (value)
+      exact(
+        key,
+        true,
+        value,
+        derived
+          .filter((d) => d.key === key && d.basis === "ATTRIBUTE")
+          .map((d) => d.source),
+      );
+  }
+  if (effective(fields, "russianRegistry")) {
+    const entries = derived.filter(
+      (d) =>
+        d.key === "registry" &&
+        d.basis === "ATTRIBUTE" &&
+        /^[0-9]{1,12}$/.test(String(d.source.rawValue)),
+    );
+    add(
+      "russianRegistry",
+      true,
+      "UNKNOWN",
+      entries.length ? "FEED_REGISTRY_NUMBER_UNVERIFIED" : "ORIGIN_UNVERIFIED",
+      entries.map((d) => d.source),
+    );
+  }
   if (infrastructure)
     exact(
       "infrastructure",
@@ -238,6 +301,7 @@ export function evaluate(
       renewal: "Продление",
       new: "Полная версия",
       upgrade: "Обновление",
+      expansion: "Расширение",
     }[license];
     if (
       license === "new" &&
@@ -253,23 +317,42 @@ export function evaluate(
       );
     else exact("licensing", true, kind, sources);
   }
-  for (const key of ["users", "devices", "servers"] as const) {
+  for (const key of [
+    "users",
+    "devices",
+    "servers",
+    "cores",
+    "objects",
+  ] as const) {
     const value = effective(fields, key);
     if (value === undefined) continue;
-    const sources = attrib(...facetNames[key]).filter(
-      (e) =>
-        typeof e.rawValue === "string" && /^\d+$/.test(e.rawValue) && !e.unit,
+    const limits = derived.filter(
+      (f) =>
+        f.key === key && f.basis === "ATTRIBUTE" && f.maximum !== undefined,
     );
+    const distinct = new Set(limits.map((f) => f.maximum));
+    const sources = limits.map((f) => f.source);
+    const hints = derived.filter(
+      (f) => f.key === key && f.basis === "TITLE_HINT",
+    );
+    if (distinct.size > 1) {
+      add(key, true, "CONFLICT", "CONTRADICTING_CAPACITY_LIMITS", sources);
+      continue;
+    }
     add(
       key,
       true,
       sources.length
-        ? sources.some((e) => Number(e.rawValue) >= value)
+        ? limits.some((e) => e.maximum! >= value)
           ? "MATCH"
           : "MISMATCH"
         : "UNKNOWN",
-      sources.length ? "CAPACITY_LIMIT" : "CAPACITY_UNVERIFIED",
-      sources,
+      sources.length
+        ? "CAPACITY_LIMIT"
+        : hints.length
+          ? "TITLE_HINT_ONLY"
+          : "CAPACITY_UNVERIFIED",
+      sources.length ? sources : hints.map((h) => h.source),
     );
   }
   if (effective(fields, "employees"))
@@ -342,11 +425,14 @@ export function evaluate(
   return {
     product,
     checks,
+    licensing: derived,
     status: checks.some((c) => c.mandatory && c.status === "MISMATCH")
       ? "MISMATCH"
-      : checks.some((c) => c.mandatory && c.status === "UNKNOWN")
-        ? "UNKNOWN"
-        : "MATCH",
+      : checks.some((c) => c.mandatory && c.status === "CONFLICT")
+        ? "CONFLICT"
+        : checks.some((c) => c.mandatory && c.status === "UNKNOWN")
+          ? "UNKNOWN"
+          : "MATCH",
   };
 }
 const questionTable: Record<string, [string, string]> = {
@@ -411,14 +497,24 @@ export function questions(
   for (const k of keys.options)
     if (f[k]?.origin === "CONFLICT") planned.push("conflict:" + k);
   const recommend = allIntents.includes("PRODUCT_RECOMMENDATION");
+  const needs = effective(f, "needs");
+  const alternativeMode = effective(f, "alternative");
+  if (alternativeMode && open("purpose")) planned.push("purpose");
   if (recommend && !effective(f, "product") && !effective(f, "sku")) {
-    if (open("purpose")) planned.push("purpose");
+    if (open("purpose") && !needs) planned.push("purpose");
     else {
       if (open("os") && open("infrastructure"))
         planned.push(
-          /почт/i.test(effective(f, "purpose") ?? "") ? "infrastructure" : "os",
+          /почт/i.test(
+            effective(f, "purpose") ??
+              needs?.map((n) => n.purpose).join(" ") ??
+              "",
+          )
+            ? "infrastructure"
+            : "os",
         );
-      if (open("required")) planned.push("required");
+      if (open("required") && !needs?.every((n) => n.required.length))
+        planned.push("required");
       if (
         (open("units") &&
           !effective(f, "users") &&
