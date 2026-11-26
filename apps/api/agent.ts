@@ -63,14 +63,16 @@ export function agentRoutes(agent: Agent, traceEnabled: boolean) {
     if (err instanceof AgentError) {
       const message =
         err.code === "LLM_NOT_CONFIGURED"
-          ? "Провайдер модели ещё не настроен."
+          ? "Доступен ограниченный поиск по артикулу или ID. Для подбора нужна подключённая модель."
           : err.code === "LLM_RATE_LIMIT" || err.code === "LLM_QUEUE_FULL"
             ? "Сервис модели занят. Повторите запрос позже."
             : err.code === "LLM_DEADLINE" || err.code === "LLM_TIMEOUT"
               ? "Модель не ответила за отведённое время. Повторите запрос."
-              : err.code.startsWith("LLM_")
-                ? "Сервис модели не смог обработать запрос. Повторите запрос позже."
-                : undefined;
+              : err.code === "TURN_TIMEOUT" || err.code === "TOOL_TIMEOUT"
+                ? "Поиск не завершился за отведённое время. Повторите запрос."
+                : err.code.startsWith("LLM_")
+                  ? "Сервис модели не смог обработать запрос. Повторите запрос позже."
+                  : undefined;
       res
         .status(err.status)
         .json({ error: err.code, ...(message ? { message } : {}) });

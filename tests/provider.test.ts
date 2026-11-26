@@ -36,6 +36,7 @@ async function server(
     AGENT_LLM_BASE_URL: url,
     AGENT_LLM_TIMEOUT_MS: String(timeout),
     AGENT_LLM_RETRIES: String(retries),
+    AGENT_LLM_CONTRACT: "full",
     ...extra,
   })!;
   return {
@@ -54,6 +55,33 @@ const response = (content: string) =>
     choices: [{ message: { content } }],
     usage: { prompt_tokens: 22, completion_tokens: 12 },
   });
+test("compact extraction accepts fenced JSON and rejects a model tool plan", async () => {
+  const valid = '{"primary":"PRODUCT_LOOKUP","set":{"sku":"AB-123"}}';
+  const s = await server(
+    (res, attempt) =>
+      res.end(
+        response(
+          attempt === 1
+            ? ["\x60\x60\x60json", valid, "\x60\x60\x60"].join("\n")
+            : '{"primary":"PRODUCT_LOOKUP","tools":[]}',
+        ),
+      ),
+    1500,
+    0,
+    { AGENT_LLM_CONTRACT: "compact" },
+  );
+  try {
+    const result = await s.interpret("Проверка извлечения артикула");
+    assert.equal(result.value.set.sku, "AB-123");
+    assert.deepEqual(result.value.tools, []);
+    assert.ok(result.timing && result.timing.headersMs >= 0);
+    await assert.rejects(s.interpret("Проверка недопустимого поля"), {
+      code: "LLM_SCHEMA",
+    });
+  } finally {
+    await s.close();
+  }
+});
 test("model tool IDs accept safe integers while keeping the existing ID checks", async () => {
   const s = await server((res, attempt) =>
     res.end(

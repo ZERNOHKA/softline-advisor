@@ -13,19 +13,32 @@ export class AgentError extends Error {
     public code: string,
     public status = 503,
     public attempts = 0,
+    public timing?: ProviderTiming,
   ) {
     super(code);
   }
 }
+export type ProviderTiming = {
+  queueMs: number;
+  headersMs: number;
+  bodyMs: number;
+  decodeMs: number;
+  backoffMs: number;
+};
 export type ProviderResult = {
   value: Interpretation;
   attempts: number;
   inputTokens?: number;
   outputTokens?: number;
+  timing?: ProviderTiming;
 };
 export interface Provider {
   readonly mode: "openai-compatible" | "test";
-  interpret(text: string, state: State): Promise<ProviderResult>;
+  interpret(
+    text: string,
+    state: State,
+    budgetMs?: number,
+  ): Promise<ProviderResult>;
 }
 export function redact(value: string) {
   return value
@@ -44,10 +57,6 @@ const system = [
   "Не смешивай employees, users, devices, servers и оплачиваемые units. Бюджет в сотых долях валюты, RUB в клиентском смысле можно передавать как RUB или RUR. Не угадывай budgetScope. required и preferred это списки name/value. Для назначения и функций название и текст поиска только помогают найти кандидатов. По текущим требованиям формируй короткие поисковые фразы.",
   "Выбирай до четырёх инструментов из схемы. search_products(q) ищет название либо краткую предметную фразу. search_categories и search_vendors используют названия из запроса. Для сравнения редакций без ID используй отдельные поиски по каждой редакции. ID берутся только из явно названных клиентом или ранее найденных. search_knowledge уместен для документальных сведений. Пиши wording=helpful для объясняющего тона, direct для короткого. Не выдавай факты, цены, ссылки или ответы в свободном тексте.",
 ].join("\n");
-const promptWords = normalize(system).split(" ");
-const promptFragments = new Set(
-  promptWords.slice(7).map((_, i) => promptWords.slice(i, i + 8).join(" ")),
-);
 function safeGeneratedData(value: unknown): boolean {
   if (typeof value === "string") {
     if (redact(value) !== value) return false;
@@ -68,6 +77,25 @@ const contract = [
     ". В set числа users, employees, devices, servers, cores, objects, units и budgetMinor целые; budgetScope unit/total; licensing new/renewal/upgrade/expansion; alternative и russianRegistry только true; required/preferred массивы {name,value}; needs массив из 2–3 {purpose,query,required}. Остальные значения — строки, excluded — список строк. В clear/unknown/conflicts/assumed — только имена полей.",
   "Вызовы: search_products {q}, search_categories {q}, search_vendors {q}, search_knowledge {q}, get_product {id}, get_product_variants {id}, compare_products {ids}. q содержит название семейства и значимые слова редакции; число пользователей и бюджет указывай в set. Артикул указывай как sku. ID карточки — строка, только в аргументах инструмента. В ids допускается до трёх разных ID. При отсутствии подходящего инструмента оставь tools пустым.",
 ].join("\n");
+const compactSystem = [
+  system[0],
+  "Верни только JSON. Из текущей реплики извлеки новые или изменённые требования. Сохраняй контекст, не выдумывай факты и не угадывай параметры. primary=CLARIFICATION для уточнения прежнего запроса. clear — явный отказ от параметра, unknown — клиент не знает значения, conflicts — несовместимые условия одной реплики.",
+  'Объект: {"primary":"INTENT","secondary":["INTENT"],"set":{},"clear":[],"unknown":[],"conflicts":[]}. Только primary обязательно.',
+  "INTENT: " + intents.options.join(", "),
+  "set: product (название семейства без описания лицензии или количества), sku, vendor, edition, version, purpose, term, os, infrastructure, fulfilment, architecture, deployment — строки. users, employees, devices, servers, cores, objects, units и budgetMinor — целые числа. Не смешивай единицы. budgetMinor в сотых долях, currency — трёхбуквенный код, budgetScope — unit или total. unitType — user/device/server/license/item/other. licensing — new/renewal/upgrade/expansion. alternative и russianRegistry только true при явном запросе.",
+  "Для независимых потребностей используй needs с 2–3 объектами {purpose,query,required}. required и preferred — списки {name,value}, excluded — строки в массиве. query — короткое название продукта или задачи. Не добавляй план инструментов, цены и утверждения о совместимости.",
+].join("\n");
+const compactResult = interpretation.omit({
+  tools: true,
+  wording: true,
+  assumed: true,
+});
+const promptFragments = new Set(
+  [system, compactSystem].flatMap((prompt) => {
+    const words = normalize(prompt).split(" ");
+    return words.slice(7).map((_, i) => words.slice(i, i + 8).join(" "));
+  }),
+);
 const reply = z.object({
   choices: z
     .array(
@@ -103,7 +131,10 @@ function contentReply(body: unknown) {
 }
 function parseJson(text: string): unknown {
   try {
-    return JSON.parse(text) as unknown;
+    return JSON.parse(
+      text.trim().match(/^```(?:json)?\s*\r?\n([\s\S]+?)\r?\n```$/i)?.[1] ??
+        text,
+    ) as unknown;
   } catch {
     throw new AgentError("LLM_INVALID_JSON", 502);
   }
@@ -133,6 +164,7 @@ const config = z.object({
     .max(90000)
     .default(35000),
   AGENT_LLM_JSON_MODE: z.enum(["plain", "json"]).default("plain"),
+  AGENT_LLM_CONTRACT: z.enum(["full", "compact"]).default("compact"),
   AGENT_LLM_THINKING: z
     .enum(["default", "enabled", "disabled"])
     .default("default"),
@@ -194,7 +226,9 @@ export class ChatCompletions implements Provider {
   async interpret(
     text: string,
     state: State,
+    budgetMs?: number,
   ): Promise<ProviderResult & { elapsedMs: number }> {
+    const compact = this.settings.AGENT_LLM_CONTRACT === "compact";
     const context = JSON.stringify({
       text,
       primary: state.primary,
@@ -206,7 +240,9 @@ export class ChatCompletions implements Provider {
         .slice(-2)
         .map((m) => m.text.slice(0, 800)),
     });
-    const systemText = system + "\nКонтракт JSON:\n" + contract;
+    const systemText = compact
+      ? compactSystem
+      : system + "\nКонтракт JSON:\n" + contract;
     if (Buffer.byteLength(context) + Buffer.byteLength(systemText) > 29000)
       throw new AgentError("LLM_CONTEXT_LIMIT", 422);
 
@@ -222,12 +258,15 @@ export class ChatCompletions implements Provider {
       },
       (body) => {
         const message = contentReply(body);
-        const result = interpretation.safeParse(parseJson(message));
+        const result = (compact ? compactResult : interpretation).safeParse(
+          parseJson(message),
+        );
         if (!result.success) throw new AgentError("LLM_SCHEMA", 502);
         if (!safeGeneratedData(result.data))
           throw new AgentError("LLM_UNSAFE_DATA", 502);
-        return result.data;
+        return interpretation.parse(result.data);
       },
+      budgetMs,
     );
     return result;
   }
@@ -317,23 +356,41 @@ export class ChatCompletions implements Provider {
     );
   }
 
-  private async complete<T>(payload: object, decode: (body: unknown) => T) {
+  private async complete<T>(
+    payload: object,
+    decode: (body: unknown) => T,
+    budgetMs?: number,
+  ) {
     const s = this.settings;
     const started = performance.now();
-    const deadline = AbortSignal.timeout(s.AGENT_LLM_TOTAL_TIMEOUT_MS);
-    const remaining = () =>
-      s.AGENT_LLM_TOTAL_TIMEOUT_MS - (performance.now() - started);
+    const totalMs = Math.max(
+      1,
+      Math.floor(Math.min(s.AGENT_LLM_TOTAL_TIMEOUT_MS, budgetMs ?? Infinity)),
+    );
+    const timing = {
+      queueMs: 0,
+      headersMs: 0,
+      bodyMs: 0,
+      decodeMs: 0,
+      backoffMs: 0,
+    };
+    const deadline = AbortSignal.timeout(totalMs);
+    const remaining = () => totalMs - (performance.now() - started);
     let attempts = 0;
     while (attempts <= s.AGENT_LLM_RETRIES) {
-      if (!(await this.slots.acquire(deadline)))
+      const queued = performance.now();
+      const acquired = await this.slots.acquire(deadline);
+      timing.queueMs += Math.round(performance.now() - queued);
+      if (!acquired)
         throw new AgentError(
           deadline.aborted ? "LLM_DEADLINE" : "LLM_QUEUE_FULL",
           503,
           attempts,
+          timing,
         );
       if (remaining() <= 0) {
         this.slots.release();
-        throw new AgentError("LLM_DEADLINE", 503, attempts);
+        throw new AgentError("LLM_DEADLINE", 503, attempts, timing);
       }
       const timeout = AbortSignal.timeout(
         Math.max(1, Math.ceil(Math.min(s.AGENT_LLM_TIMEOUT_MS, remaining()))),
@@ -343,6 +400,7 @@ export class ChatCompletions implements Provider {
       let failure: AgentError;
       let retryMs = 0;
       try {
+        const headersStarted = performance.now();
         const res = await this.request(this.endpoint, {
           method: "POST",
           redirect: "error",
@@ -360,6 +418,8 @@ export class ChatCompletions implements Provider {
               : { thinking: { type: s.AGENT_LLM_THINKING } }),
             ...payload,
           }),
+        }).finally(() => {
+          timing.headersMs += Math.round(performance.now() - headersStarted);
         });
         if (!res.ok) {
           retryMs = retryAfter(res.headers.get("retry-after"));
@@ -384,14 +444,24 @@ export class ChatCompletions implements Provider {
             throw new AgentError("LLM_CONTEXT_LIMIT", 422);
           throw new AgentError("LLM_REQUEST_REJECTED", 502);
         }
-        const body = await boundedJson(res);
+        const bodyStarted = performance.now();
+        const body = await boundedJson(res).finally(() => {
+          timing.bodyMs += Math.round(performance.now() - bodyStarted);
+        });
         if (deadline.aborted || remaining() <= 0)
           throw new AgentError("LLM_DEADLINE");
-        const value = decode(body);
+        const decodeStarted = performance.now();
+        let value: T;
+        try {
+          value = decode(body);
+        } finally {
+          timing.decodeMs += Math.round(performance.now() - decodeStarted);
+        }
         const usage = usageReply.safeParse(body);
         return {
           value,
           attempts,
+          timing,
           elapsedMs: Math.round(performance.now() - started),
           ...(usage.success && usage.data.usage
             ? {
@@ -423,11 +493,13 @@ export class ChatCompletions implements Provider {
           "LLM_UNAVAILABLE",
         ].includes(failure.code)
       )
-        throw new AgentError(failure.code, failure.status, attempts);
-      if (!(await waitForRetry(delay, deadline)))
-        throw new AgentError("LLM_DEADLINE", 503, attempts);
+        throw new AgentError(failure.code, failure.status, attempts, timing);
+      const retryStarted = performance.now();
+      const ready = await waitForRetry(delay, deadline);
+      timing.backoffMs += Math.round(performance.now() - retryStarted);
+      if (!ready) throw new AgentError("LLM_DEADLINE", 503, attempts, timing);
     }
-    throw new AgentError("LLM_UNAVAILABLE", 503, attempts);
+    throw new AgentError("LLM_UNAVAILABLE", 503, attempts, timing);
   }
 }
 export function configureProvider(env: NodeJS.ProcessEnv) {

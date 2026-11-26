@@ -28,6 +28,7 @@ import {
   type KnowledgeResult,
 } from "../knowledge/search.js";
 import { normalize } from "../core/input.js";
+import { retrievalScope } from "./retrieval-scope.js";
 
 const retrievalIntents = [
   "PRODUCT_LOOKUP",
@@ -144,7 +145,26 @@ export function decide(
         quote,
       });
     }
-    const plan = extraction!;
+    const extracted = extraction!;
+    const requestedVendor = extracted.set.vendor;
+    const vendorNames = requestedVendor
+      ? db
+          .prepare(
+            "SELECT name FROM vendors WHERE name_norm=? OR instr(' '||name_norm||' ',' '||?||' ')>0 ORDER BY name_norm<>?,id LIMIT 2",
+          )
+          .all(
+            normalize(requestedVendor),
+            normalize(requestedVendor),
+            normalize(requestedVendor),
+          )
+      : [];
+    const listing = vendorNames[0]?.name;
+    const plan =
+      vendorNames.length === 1 &&
+      typeof listing === "string" &&
+      listing.length <= 120
+        ? { ...extracted, set: { ...extracted.set, vendor: listing } }
+        : extracted;
     const before = state.fields;
     state.fields = merge(state, plan);
     const changed = Object.keys({ ...before, ...state.fields }).filter(
@@ -199,6 +219,8 @@ export function decide(
     phase("RETRIEVE");
     const sku = effective(state.fields, "sku"),
       product = effective(state.fields, "product");
+    const purpose = effective(state.fields, "purpose");
+    const users = effective(state.fields, "users");
     const category = effective(state.fields, "category"),
       vendor = effective(state.fields, "vendor");
     const budget = effective(state.fields, "budgetMinor"),
@@ -232,7 +254,7 @@ export function decide(
       const result = tools.run("search_products", {
         q,
         sku,
-        minUsers: effective(state.fields, "users"),
+        minUsers: users,
         vendor,
         category: categoryId,
         limit: cap,
@@ -275,14 +297,36 @@ export function decide(
     }
     if (sku && wantsProducts && !alternativeMode && !requestedNeeds)
       lookup(undefined, 12);
+    const scopes =
+      !sku &&
+      !category &&
+      !alternativeMode &&
+      !requestedNeeds &&
+      !explicitIds.size
+        ? retrievalScope(db, product ?? purpose ?? "", product ?? "")
+        : [];
     if (requestedNeeds) {
       for (const need of requestedNeeds) {
-        const result = tools.run("search_products", {
-          q: need.query,
+        const scope = retrievalScope(db, need.purpose, need.query);
+        const filters = {
           limit: 4,
           availableOnly: true,
           ...(budget && currency ? { currency, maxPriceMinor: budget } : {}),
+        };
+        const byText = tools.run("search_products", {
+          ...filters,
+          q: need.query,
+          category: scope[0]?.category,
         });
+        const scopedCandidates =
+          !byText.products.length &&
+          scope[0] &&
+          (/защит|безопас|антивирус/iu.test(need.purpose) || scope[0].broad)
+            ? tools.run("search_products", {
+                ...filters,
+                category: scope[0].category,
+              }).products
+            : byText.products;
         const fields = {
           ...state.fields,
           purpose: {
@@ -302,7 +346,7 @@ export function decide(
             origin: "CLIENT",
             turn: state.turn,
           };
-        const checked = result.products.map((p) => evaluate(p, fields, true));
+        const checked = scopedCandidates.map((p) => evaluate(p, fields, true));
         const screened = checked
           .filter((c) => c.status !== "MISMATCH")
           .sort(
@@ -330,7 +374,6 @@ export function decide(
           ? original[0]
           : undefined);
       const categoryId = category ?? reference?.categoryId ?? undefined;
-      const purpose = effective(state.fields, "purpose");
       const result = tools.run("search_products", {
         q: purpose,
         category: categoryId,
@@ -352,6 +395,32 @@ export function decide(
       appliedQuery = result.appliedQuery;
       searched = true;
     }
+    if (wantsProducts && !searched && !explicitIds.size && scopes.length) {
+      const named = product ?? purpose;
+      for (const scope of scopes) {
+        lookup(named, 6, scope.category);
+        if (!eligible.length && !product) lookup(undefined, 4, scope.category);
+        if (eligible.length) break;
+      }
+    }
+    if (
+      wantsProducts &&
+      !searched &&
+      !explicitIds.size &&
+      !category &&
+      product &&
+      users
+    ) {
+      const family = [
+        ...new Set(normalize(product + " " + (purpose ?? "")).split(" ")),
+      ]
+        .join(" ")
+        .slice(0, 105)
+        .trim();
+      const capacityQuery = family + " " + users;
+      lookup(capacityQuery, 6);
+      if (!eligible.length) lookup(product);
+    }
     for (const call of plan.tools) {
       switch (call.tool) {
         case "search_products":
@@ -360,6 +429,8 @@ export function decide(
             wantsProducts &&
             !requestedNeeds &&
             !alternativeMode &&
+            !scopes.length &&
+            !(product && users && searched) &&
             !explicitIds.size
           )
             lookup(
@@ -442,6 +513,7 @@ export function decide(
       !sku &&
       !alternativeMode &&
       !requestedNeeds &&
+      !scopes.length &&
       product &&
       normalize(product) !== normalize(appliedQuery ?? "")
     )
@@ -575,7 +647,7 @@ export function decide(
         reason = "INDIVIDUAL_PRICE";
       else if (
         recommend &&
-        products.length > 0 &&
+        (products.length > 0 || requestedNeeds) &&
         ordered.every((e) => e.status !== "MATCH")
       )
         reason = "COMPATIBILITY_UNVERIFIED";

@@ -243,14 +243,47 @@ const cases: Case[] = [
       !!r && ids(r).length === 0 && !r.reply.quoteReady && !r.state.proposal,
   },
 ];
+const extras: Case[] = [
+  {
+    id: "extra-sku",
+    group: "known",
+    texts: ["Покажите по артикулу L16-02SWS701."],
+    verify: cases[0]!.verify,
+  },
+  {
+    id: "extra-office",
+    group: "business",
+    texts: [
+      "Подберите программы для документов и электронных таблиц. Десять сотрудников работают на Linux, конкретного продукта нет.",
+    ],
+    verify: cases[5]!.verify,
+    review: true,
+  },
+  {
+    id: "extra-comparison",
+    group: "known",
+    texts: ["Сравните предложения ID 52446, ID 52447."],
+    verify: cases[13]!.verify,
+  },
+  {
+    id: "extra-delivery",
+    group: "policy",
+    texts: [
+      "Подскажите, как компания оплачивает заказ и получает электронный ключ после покупки в Softline Store?",
+    ],
+    verify: cases[16]!.verify,
+  },
+];
 
 const label = process.argv[2] ?? "baseline";
 if (!/^[a-z0-9-]{1,32}$/.test(label)) throw new Error("invalid_run_label");
 const names = process.argv.slice(3);
+const available = names.includes("--extras") ? [...cases, ...extras] : cases;
+const filters = names.filter((name) => name !== "--extras");
 const selected = names.length
-  ? cases.filter((c) => names.includes(c.id))
+  ? available.filter((c) => !filters.length || filters.includes(c.id))
   : cases;
-if (!selected.length || names.some((n) => !selected.some((c) => c.id === n)))
+if (!selected.length || filters.some((n) => !selected.some((c) => c.id === n)))
   throw new Error("invalid_case_filter");
 const live = configureProvider(process.env);
 if (!live || process.env.AGENT_LLM_SMOKE_ALLOWED !== "true") {
@@ -285,8 +318,8 @@ async function runCase(c: Case) {
     sessions,
     {
       mode: "openai-compatible",
-      interpret: async (text, state) => {
-        const answer = await live!.interpret(text, state);
+      interpret: async (text, state, budgetMs) => {
+        const answer = await live!.interpret(text, state, budgetMs);
         extracts.push(answer.value);
         return answer;
       },
@@ -321,6 +354,9 @@ async function runCase(c: Case) {
   }
   const saved = agent.read(client.id, client.token);
   const llmEvents = saved.trace.filter((e) => e.event === "llm");
+  const processedTurns = saved.trace.filter(
+    (e) => e.event === "turn" || e.event === "turn_error",
+  );
   const last = turns.at(-1);
   const verified = turns.map((t) =>
     evaluateReply(db, kb, t.state, t.reply, {}),
@@ -352,6 +388,13 @@ async function runCase(c: Case) {
     elapsedMs: Math.round(performance.now() - started),
     metrics: saved.state.metrics ?? null,
     llmMs: llmEvents.map((e) => e.elapsedMs ?? 0),
+    turnMs: processedTurns.map((e) => e.elapsedMs ?? 0),
+    providerTiming: saved.trace.flatMap((e) =>
+      e.providerTiming ? [e.providerTiming] : [],
+    ),
+    toolMs: saved.trace
+      .filter((e) => e.event === "tool")
+      .map((e) => e.elapsedMs ?? 0),
     reportedInputTokens: llmEvents.reduce(
       (n, e) => n + (e.inputTokens ?? 0),
       0,

@@ -12,6 +12,7 @@ export function decideInWorker(
   catalog: string,
   job: Decision,
   knowledgePath?: string,
+  remainingMs = 8000,
 ): Promise<Response> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./worker.js", import.meta.url), {
@@ -29,7 +30,10 @@ export function decideInWorker(
       cleanup();
       reject(new AgentError(code, status));
     }
-    const deadline = setTimeout(() => failure("TURN_TIMEOUT"), 8000);
+    const deadline = setTimeout(
+      () => failure("TURN_TIMEOUT"),
+      Math.min(8000, remainingMs),
+    );
     worker.on("message", (result: WorkerResult) => {
       if (result.type === "tool") {
         clearTimeout(toolTimer);

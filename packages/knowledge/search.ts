@@ -148,9 +148,9 @@ export function searchKnowledge(
 }
 
 const topics: Record<Topic, RegExp> = {
-  payment: /оплат|платеж|сбп|банковск.{0,12}карт|payment|\bpay\b/u,
+  payment: /оплат|оплач|платеж|сбп|банковск.{0,12}карт|payment|\bpay\b/u,
   delivery:
-    /достав|самовывоз|курьер|отправ.{0,15}ключ|shipping|delivery|pickup/u,
+    /достав|самовывоз|курьер|(?:отправ|получ).{0,23}(?:ключ|лицензи)|shipping|delivery|pickup/u,
   order: /оформ.{0,12}заказ|корзин|checkout|place.{0,8}order/u,
   billing: /закрывающ|бухгалтерск.{0,12}документ|\bупд\b|accounting|invoice/u,
   activation: /активир|активац|activate|activation/u,

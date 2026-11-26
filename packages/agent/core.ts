@@ -12,10 +12,13 @@ import { decideInWorker } from "./worker-client.js";
 import { AgentError, redact, type Provider } from "./provider.js";
 import type { Sessions } from "./store.js";
 import { accumulate, turnMetrics } from "./metrics.js";
+import { localIntent } from "./local-intent.js";
+import { skuKey } from "../core/input.js";
 
 const localActions =
   /^выбираю (?:id[: ]+)?([a-z0-9_-]+(?:\s*,\s*[a-z0-9_-]+){0,2})[.!]?$/iu;
 const confirmText = /^подтверждаю (?:выбор|набор)[.!]?$/iu;
+const turnBudgetMs = 35000;
 export class Agent {
   private busy = new Set<string>();
   constructor(
@@ -26,10 +29,16 @@ export class Agent {
     readonly knowledgePath?: string,
     readonly tariff?: import("./metrics.js").Tariff,
   ) {}
-  private async decide(job: Decision) {
+  private async decide(job: Decision, remainingMs: number) {
+    if (remainingMs <= 0) throw new AgentError("TURN_TIMEOUT");
     if (!this.catalogPath)
       return decide(this.db, job, undefined, this.knowledgePath);
-    return decideInWorker(this.catalogPath, job, this.knowledgePath);
+    return decideInWorker(
+      this.catalogPath,
+      job,
+      this.knowledgePath,
+      remainingMs,
+    );
   }
   read(id: string, token: string) {
     const row = this.sessions.read(id, token);
@@ -75,14 +84,27 @@ export class Agent {
           proposalId: state.proposal.id,
         };
       }
-      let extraction: Interpretation | null = null;
-      if (!action) {
+      let extraction: Interpretation | null = action
+        ? null
+        : localIntent(text!, (sku) =>
+            Boolean(
+              this.db
+                .prepare("SELECT 1 FROM offers WHERE sku_norm=? LIMIT 1")
+                .get(skuKey(sku)),
+            ),
+          );
+      if (!action && !extraction) {
         if (!this.provider) throw new AgentError("LLM_NOT_CONFIGURED");
-        const result = await this.provider.interpret(text!, state);
+        const result = await this.provider.interpret(
+          text!,
+          state,
+          turnBudgetMs - 2500 - (performance.now() - start),
+        );
         events.push({
           event: "llm",
           attempts: result.attempts,
           elapsedMs: Math.round(performance.now() - start),
+          ...(result.timing ? { providerTiming: result.timing } : {}),
           ...(result.inputTokens === undefined
             ? {}
             : { inputTokens: result.inputTokens }),
@@ -93,7 +115,14 @@ export class Agent {
         extraction = interpretation.parse(result.value);
       }
       const decision = { state, events, action, extraction, text };
-      const result = await this.decide(decision);
+      const result = await this.decide(
+        decision,
+        turnBudgetMs - (performance.now() - start),
+      );
+      if (!this.provider) {
+        result.mode = "LOCAL_CATALOG";
+        result.text = "Доступен ограниченный режим каталога. " + result.text;
+      }
       result.metrics = turnMetrics(
         events,
         Math.round(performance.now() - start),
@@ -135,6 +164,7 @@ export class Agent {
           code: err.code,
           attempts: err.attempts,
           elapsedMs: Math.round(performance.now() - start),
+          ...(err.timing ? { providerTiming: err.timing } : {}),
         });
         const metrics = turnMetrics(
           events,

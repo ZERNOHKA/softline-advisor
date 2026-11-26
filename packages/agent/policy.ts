@@ -404,8 +404,34 @@ export function evaluate(
     );
   }
   for (const key of ["required", "preferred"] as const) {
-    for (const f of effective(fields, key) ?? [])
-      exact(key + ":" + f.name, key === "required", f.value, attrib(f.name));
+    for (const f of effective(fields, key) ?? []) {
+      const purchaseKinds = [
+        "new",
+        "renewal",
+        "upgrade",
+        "expansion",
+        "subscription",
+      ];
+      const catalogType = attrib(f.name);
+      // The feed's purchase type does not tell us whether a licence is personal or floating.
+      const purchaseTypeMismatch =
+        normalize(f.name) === "тип лицензии" &&
+        !purchaseKinds.includes(kindValue(f.value)) &&
+        catalogType.length > 0 &&
+        catalogType.every((e) =>
+          purchaseKinds.includes(kindValue(String(e.rawValue))),
+        );
+      exact(
+        key + ":" + f.name,
+        key === "required",
+        f.value,
+        purchaseTypeMismatch
+          ? attrib("Модель лицензирования", "Лицензионная программа")
+          : catalogType,
+        purchaseTypeMismatch &&
+          normalize(product.name).includes(normalize(f.value)),
+      );
+    }
   }
   for (const denied of effective(fields, "excluded") ?? []) {
     const text = normalize(denied);

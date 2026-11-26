@@ -233,6 +233,7 @@ export type Trace = {
   attempts?: number;
   inputTokens?: number;
   outputTokens?: number;
+  providerTiming?: import("./provider.js").ProviderTiming;
 };
 export const handoffReasons = z.enum([
   "CLIENT_REQUEST",
@@ -277,6 +278,7 @@ export type Handoff = {
   confirmed: boolean;
 };
 export type Response = {
+  mode?: "LOCAL_CATALOG";
   knowledge?: KnowledgeResult & {
     confirmed: KnowledgeHit[];
     conflicts?: string[];
