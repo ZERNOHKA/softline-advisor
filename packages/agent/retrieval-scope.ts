@@ -61,7 +61,7 @@ const definitions = {
       "Программное обеспечение для резервного копирования",
       "Резервное копирование",
     ],
-    family: /резервн.{0,15}копир|backup|резервн.{0,12}копи/u,
+    family: /резервн.{0,15}копи|backup|б[эе]кап/u,
   },
   crypto: {
     label: "Криптографическая защита",
@@ -74,7 +74,7 @@ export type SubjectStatus = "RELEVANT" | "IRRELEVANT" | "UNDETERMINED";
 export type Subject = { area: Area; status: SubjectStatus; basis: string };
 const areas = Object.keys(definitions) as Area[];
 const security =
-  /защит|антивирус|вирус|кибербезопас|anti virus|antivirus|security/u;
+  /защит|прикрыть|антивирус|вирус|кибербезопас|anti virus|antivirus|security/u;
 const mailObject = /почт|(?<!intelligence )\bexchange\b|mailbox/u;
 const fileObject =
   /файлов.{0,13}сервер|file server|файл(?:ы|ов) на (?:\p{L}+ ){0,3}(?:сервер|шар[аеуы])|общ\p{L}* папк/u;
@@ -88,7 +88,39 @@ const familyAreas = (text: string) =>
   areas.filter((area) => definitions[area].family.test(text));
 
 export function inferAreas(task: string, named: string, raw: string): Area[] {
-  const text = normalize([task, named, raw].join(" "));
+  const explicit = explicitAreas(raw);
+  if (explicit.length) return explicit;
+  const request = normalize(raw);
+  if (definitions.backup.family.test(request))
+    return inferAreaGroup(request, "", "", raw);
+  return inferAreaGroup(
+    normalize([task, named, raw].join(" ")),
+    task,
+    named,
+    raw,
+  );
+}
+
+export function explicitAreas(text: string): Area[] {
+  const clauses = text.split(
+    /[.!?;,\n]+|\s+(?:а?\s*также|плюс)\s+|\s+и\s+(?=(?:(?:отдельно|еще|ещё|нуж\p{L}*|делать|настро\p{L}*|организ\p{L}*|купить)\s+){0,4}(?:резервн|backup|б[эе]кап|антивирус|защит|копирован|(?:электронн\p{L}*\s+)?архив|документооборот))/iu,
+  );
+  if (clauses.length < 2) return [];
+  const found = clauses.map((clause) =>
+    inferAreaGroup(normalize(clause), "", "", clause),
+  );
+  const independent = found.filter((group) => group.length > 0);
+  return independent.length > 1 ? [...new Set(independent.flat())] : [];
+}
+
+function inferAreaGroup(
+  text: string,
+  task: string,
+  named: string,
+  raw: string,
+): Area[] {
+  const backup = definitions.backup.family.test(text);
+  if (backup && !security.test(text)) return ["backup"];
   if (security.test(text) || /\bexchange\b/u.test(text)) {
     const result: Area[] = [];
     if (mailObject.test(text)) result.push("mail");
@@ -100,13 +132,12 @@ export function inferAreas(task: string, named: string, raw: string): Area[] {
       (!result.length && /антивирус|endpoint/u.test(text))
     )
       result.unshift("endpoint");
-    if (result.length) return result;
+    if (result.length) return backup ? [...result, "backup"] : result;
   }
   if (/электронн.{0,14}архив|архив.{0,18}пользовател/u.test(text))
     return ["archive"];
   if (/документооборот/u.test(text)) return ["edms"];
-  if (/резервн.{0,15}копир|backup|резервн.{0,12}копи/u.test(text))
-    return ["backup"];
+  if (backup) return ["backup"];
   if (/криптограф|криптозащит|шифрован|криптопро/u.test(text))
     return ["crypto"];
   if (

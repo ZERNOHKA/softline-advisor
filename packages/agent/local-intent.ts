@@ -126,6 +126,30 @@ export function requiresFreeProduct(text: string) {
   );
 }
 
+function namedCatalogQuery(text: string) {
+  const tail =
+    /^(?:ищу|интересует|нуж(?:ен|на|но)|(?:покажите|посмотрите|найдите)(?: (?:предложения|варианты))?|какие варианты)\s+(.+)$/iu.exec(
+      text.trim(),
+    )?.[1];
+  if (!tail) return undefined;
+  const quoted = /^[«"]([^»"]{2,100})[»"]/u.exec(tail)?.[1];
+  const phrase =
+    quoted ??
+    tail
+      .split(
+        /[!?;,]|\.\s|\s+(?:для|на|под|без|работает|работать|совместим\p{L}*|какие|сколько)(?:\s|$)/iu,
+        1,
+      )[0]
+      ?.trim();
+  if (
+    !phrase ||
+    phrase.length > 100 ||
+    (!quoted && !/^[a-z][a-z\d.+-]*(?:\s+[\p{L}\d.+-]+){0,5}$/iu.test(phrase))
+  )
+    return undefined;
+  return phrase.replace(/\.$/u, "");
+}
+
 export function localRecovery(text: string, state: State) {
   const raw = normalize(text);
   const unknown = () => interpretation.parse({ primary: "UNKNOWN" });
@@ -183,12 +207,17 @@ export function localRecovery(text: string, state: State) {
   )
     set.russianRegistry = true;
   const budget =
-    /(?:^| )до ([1-9]\d{0,6})(?: (тысяч\p{L}*|тыс))? (?:руб\p{L}*|р)(?: |$)/u.exec(
+    /(?:^| )(?:до|(?:бюджет|лимит)(?: до)?) ([1-9]\d{0,6})(?: (тысяч\p{L}*|тыс))? (?:руб\p{L}*|р)(?: |$)/u.exec(
       raw,
-    ) ?? /(?:^| )до ([1-9]\d{0,4}) (тысяч\p{L}*|тыс)(?: |$)/u.exec(raw);
+    ) ??
+    /(?:^| )(?:до|(?:бюджет|лимит)(?: до)?) ([1-9]\d{0,4}) (тысяч\p{L}*|тыс)(?: |$)/u.exec(
+      raw,
+    );
   if (budget) {
     set.budgetMinor = Number(budget[1]) * (budget[2] ? 100000 : 100);
     set.currency = "RUB";
+    if (/(?:^| )(?:общ\p{L}* бюджет|на весь проект|суммарно)(?: |$)/u.test(raw))
+      set.budgetScope = "total";
   } else if (
     !requiresFreeProduct(text) &&
     /(?:до \d|бюджет|недорог|денег почти|до \p{L}+ тысяч)/u.test(raw)
@@ -239,14 +268,36 @@ export function localRecovery(text: string, state: State) {
     set.product = /англ/u.test(raw)
       ? "Lingvo английская"
       : (product ?? "Lingvo");
+  const named = !product && !needs ? namedCatalogQuery(text) : undefined;
+  if (named && areas.length < 2) {
+    const term =
+      /(?:^| )на (год|[1-9]\d? (?:год\p{L}*|лет|мес\p{L}*))(?: |$)/u.exec(
+        raw,
+      )?.[1];
+    return interpretation.parse({
+      primary: "PRODUCT_QUESTION",
+      set: {
+        ...set,
+        product: named,
+        ...(term ? { term: term === "год" ? "1 год" : term } : {}),
+      },
+    });
+  }
   if (areas.length > 1 && !needs) {
     set.needs = areas.slice(0, 3).map((item) => ({
       purpose: subjectLabel(item),
-      query: subjectLabel(item),
+      query:
+        item === "mail" && set.infrastructure === "Exchange"
+          ? subjectLabel(item) + " Exchange"
+          : subjectLabel(item),
       required: [],
     }));
   }
   if (area && !purpose) set.purpose = areas.map(subjectLabel).join(" и ");
+  if (!area && product && set.os)
+    return interpretation.parse({ primary: "CLARIFICATION", set });
+  if (!area && needs && Object.keys(set).length)
+    return interpretation.parse({ primary: "CLARIFICATION", set });
   if (
     area ||
     (activeAreas.length &&

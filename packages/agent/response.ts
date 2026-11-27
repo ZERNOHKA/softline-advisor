@@ -40,6 +40,8 @@ type Content = {
   domesticOfficeUnavailable?: boolean;
   appliedQuery?: string | null | undefined;
   costStatus?: string | undefined;
+  namedOs?: string | undefined;
+  namedQuestion?: boolean;
 
   readOnly?: boolean;
   focusedOfferId?: string;
@@ -221,6 +223,30 @@ export function compose(state: State, content: Content): Response {
     }
   }
   const compatibility = content.compatibility;
+  const namedOs = content.namedOs;
+  const platformAnswers = namedOs
+    ? (content.evaluations ?? []).flatMap(({ product, checks }) => {
+        if (!products.some((card) => card.id === product.id)) return [];
+        const status = checks.find((check) => check.key === "os")?.status;
+        if (!status) return [];
+        return [
+          status === "MATCH"
+            ? `ID ${product.id} — совместимость с ${namedOs} подтверждена по снимку.`
+            : status === "MISMATCH"
+              ? `ID ${product.id} — в снимке указана другая ОС. Совместимость с ${namedOs} не подтверждена.`
+              : `ID ${product.id} — совместимость с ${namedOs} по снимку не подтверждена.`,
+        ];
+      })
+    : [];
+  const purposeUnverified =
+    content.namedQuestion &&
+    content.evaluations?.some(
+      ({ product, checks }) =>
+        products.some((card) => card.id === product.id) &&
+        checks.some(
+          (check) => check.key === "purpose" && check.status === "MISMATCH",
+        ),
+    );
   const answer = compatibility
     ? compatibility.confirmed
       ? `Снимок каталога указывает совместимость предложения ${compatibility.offerId} с ${compatibility.os}.`
@@ -247,6 +273,12 @@ export function compose(state: State, content: Content): Response {
   return {
     text: [
       content.reference?.text ?? answer,
+      ...platformAnswers,
+      ...(purposeUnverified
+        ? [
+            "Снимок каталога не подтверждает, что показанные позиции выполняют все указанные задачи.",
+          ]
+        : []),
       ...missingNeeds,
       ...(content.domesticOfficeUnavailable
         ? [

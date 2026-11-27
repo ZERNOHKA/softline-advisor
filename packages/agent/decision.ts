@@ -12,7 +12,12 @@ import type {
 } from "./contracts.js";
 import type { z } from "zod";
 import { catalogCurrency, evaluate } from "./policy.js";
-import { changesTopic, effective, merge } from "./requirements-state.js";
+import {
+  changesTopic,
+  effective,
+  merge,
+  retainNeeds,
+} from "./requirements-state.js";
 import { questions } from "./questions.js";
 import { decideAgreement } from "./agreement.js";
 import {
@@ -109,6 +114,12 @@ export function decide(
     if (reference)
       return answerOfferReference(reference, context, tools, phase);
     let extracted = extraction!;
+    const rawText = text ?? "";
+    const normalizedText = normalize(rawText);
+    const compatibilityAsked =
+      /совместим|поддержива|работа(?:ет|ют|ть)|запуст|установ|пойдет|требован.{0,15}систем/u.test(
+        normalizedText,
+      );
     const rawAreas = inferAreas(
       extracted.set.purpose ?? effective(state.fields, "purpose") ?? "",
       "",
@@ -128,6 +139,21 @@ export function decide(
           ...new Set([...extracted.clear, "product" as const, "sku" as const]),
         ],
       };
+    }
+    if (
+      compatibilityAsked &&
+      (extracted.set.product || effective(state.fields, "product")) &&
+      !extracted.set.os &&
+      ![extracted.clear, extracted.unknown, extracted.conflicts].some((keys) =>
+        keys.includes("os"),
+      )
+    ) {
+      const platforms = new Set(
+        rawText.match(/\b(?:Linux|macOS|Windows(?:\s+1[01])?)\b/giu) ?? [],
+      );
+      const [os] = platforms;
+      if (platforms.size === 1 && os)
+        extracted = { ...extracted, set: { ...extracted.set, os } };
     }
     const needsFree =
       text !== null &&
@@ -165,19 +191,20 @@ export function decide(
           )
       : [];
     const listing = vendorNames[0]?.name;
-    const plan =
+    const normalizedPlan =
       vendorNames.length === 1 &&
       typeof listing === "string" &&
       listing.length <= 120
         ? { ...extracted, set: { ...extracted.set, vendor: listing } }
         : extracted;
     const before = state.fields;
-    const topicChanged = changesTopic(before, plan, text ?? "");
+    const topicChanged = changesTopic(before, normalizedPlan, text ?? "");
     if (topicChanged) {
       state.fields = {};
       state.pending = [];
       state.asked = [];
     }
+    const plan = retainNeeds(state.fields, normalizedPlan, text ?? "");
     state.fields = merge(state, plan);
     const changed = Object.keys({ ...before, ...state.fields }).filter(
       (key) => {
@@ -261,9 +288,24 @@ export function decide(
     const queryRank = new Map<string, number>();
     let comparison: Response["comparison"] = null;
     let knowledge: KnowledgeResult | undefined;
-    const rawText = text ?? "";
     const knowledgeQuery = rawText.trim().slice(0, 120);
     const requested = knowledgeRequest(rawText);
+    const namedQuestion =
+      !comparable &&
+      Boolean(
+        product &&
+        ((compatibilityAsked && product === effective(before, "product")) ||
+          ((recommend ||
+            intents.includes("PRODUCT_QUESTION") ||
+            compatibilityAsked) &&
+            (" " + normalizedText + " ").includes(
+              " " + normalize(product) + " ",
+            ))),
+      );
+    const namedOs =
+      namedQuestion && compatibilityAsked
+        ? effective(state.fields, "os")
+        : undefined;
     const independentQuestions =
       /индивидуальн.{0,18}(?:скидк|цен|услов)|спецуслов|персональн.{0,14}скидк/u.test(
         normalize(rawText),
@@ -369,11 +411,27 @@ export function decide(
     }
     if (sku && wantsProducts && !alternativeMode && !requestedNeeds)
       lookup(undefined, 12);
+    if (
+      product &&
+      namedQuestion &&
+      !sku &&
+      !requestedNeeds &&
+      !alternativeMode &&
+      !explicitIds.size
+    ) {
+      const editionQuery =
+        edition && !normalize(product).includes(normalize(edition))
+          ? (product + " " + edition).slice(0, 120)
+          : product;
+      lookup(editionQuery, 12);
+      if (!eligible.length && editionQuery !== product) lookup(product, 12);
+    }
     const domainSearch =
       wantsProducts &&
       !sku &&
       !alternativeMode &&
       !explicitIds.size &&
+      !namedQuestion &&
       !comparable &&
       ((recommend &&
         (areas.length > 0 ||
@@ -431,7 +489,9 @@ export function decide(
     };
     if (requestedNeeds) {
       for (const need of requestedNeeds) {
-        const area = inferAreas(need.purpose, need.query, "")[0];
+        const area =
+          inferAreas(need.purpose, "", "")[0] ??
+          inferAreas("", need.query, "")[0];
         const scopedCandidates = area ? scoped(area, need.query, true) : [];
         const fields = {
           ...state.fields,
@@ -589,6 +649,7 @@ export function decide(
           if (
             !sku &&
             wantsProducts &&
+            !(namedQuestion && searched) &&
             !requestedNeeds &&
             !alternativeMode &&
             !domainSearch &&
@@ -740,7 +801,24 @@ export function decide(
         sources: [source.hash],
       });
     const ordered = all
-      .filter((e) => e.status !== "MISMATCH")
+      .filter((e) =>
+        namedQuestion &&
+        !sku &&
+        !requestedNeeds &&
+        !alternativeMode &&
+        !explicitIds.size
+          ? e.checks.some(
+              (check) => check.key === "product" && check.status === "MATCH",
+            ) &&
+            (e.status !== "MISMATCH" ||
+              e.checks.every(
+                (check) =>
+                  check.status !== "MISMATCH" ||
+                  check.key === "os" ||
+                  check.key === "purpose",
+              ))
+          : e.status !== "MISMATCH",
+      )
       .sort(
         (a, b) =>
           Number(b.status === "MATCH") - Number(a.status === "MATCH") ||
@@ -814,6 +892,7 @@ export function decide(
         reason = "INSUFFICIENT_INFORMATION";
       else if (
         recommend &&
+        (!namedQuestion || requestedNeeds) &&
         (products.length > 0 || requestedNeeds) &&
         ordered.every((e) => e.status !== "MATCH")
       )
@@ -827,6 +906,8 @@ export function decide(
       confirmed,
       knowledgeConflicts,
       missingDocumentation,
+      namedOs,
+      namedQuestion,
       appliedQuery,
       costStatus,
       needs,

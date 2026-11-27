@@ -1,5 +1,5 @@
 import { normalize } from "../core/input.js";
-import { inferAreas } from "./retrieval-scope.js";
+import { explicitAreas, inferAreas, subjectLabel } from "./retrieval-scope.js";
 import {
   keys,
   type Fields,
@@ -31,11 +31,14 @@ export function changesTopic(
     )
   )
     return true;
-  const previous = inferAreas(
-    effective(fields, "purpose") ?? "",
-    effective(fields, "product") ?? "",
-    "",
-  );
+  const saved = effective(fields, "needs");
+  const previous = saved
+    ? saved.flatMap((need) => inferAreas(need.purpose, need.query, ""))
+    : inferAreas(
+        effective(fields, "purpose") ?? "",
+        effective(fields, "product") ?? "",
+        "",
+      );
   const next = inferAreas(stated("purpose") ?? "", stated("product") ?? "", "");
   return (
     previous.length > 0 &&
@@ -53,6 +56,78 @@ export function effective<K extends Key>(
     ? fact.value
     : undefined;
 }
+type Need = Requirements["needs"][number];
+const areaOf = (need: Need) =>
+  inferAreas(need.purpose, "", "")[0] ?? inferAreas("", need.query, "")[0];
+
+export function retainNeeds(
+  fields: Fields,
+  plan: Interpretation,
+  text: string,
+): Interpretation {
+  if (
+    !["PRODUCT_RECOMMENDATION", "PRODUCT_LOOKUP", "CLARIFICATION"].includes(
+      plan.primary,
+    ) ||
+    [plan.clear, plan.conflicts, plan.unknown, plan.assumed].some((keys) =>
+      keys.includes("needs"),
+    )
+  )
+    return plan;
+  const previous = effective(fields, "needs") ?? [];
+  const reported = plan.set.needs ?? [];
+  const explicit = (
+    plan.primary === "PRODUCT_RECOMMENDATION" &&
+    !reported.length &&
+    !previous.length
+      ? inferAreas("", "", text)
+      : explicitAreas(text)
+  ).slice(0, 3);
+  if (explicit.length > 1) {
+    const needs = explicit.map((area) => {
+      const label = subjectLabel(area);
+      return (
+        reported.find((need) => areaOf(need) === area) ??
+        previous.find((need) => areaOf(need) === area) ?? {
+          purpose: label,
+          query: label,
+          required: [],
+        }
+      );
+    });
+    const purpose = plan.set.purpose;
+    const parsedPurpose = purpose ? inferAreas(purpose, "", "") : [];
+    return {
+      ...plan,
+      set: {
+        ...plan.set,
+        ...(parsedPurpose.some((area) => !explicit.includes(area))
+          ? { purpose: explicit.map(subjectLabel).join(" и ") }
+          : {}),
+        needs,
+      },
+    };
+  }
+  if (!previous.length || !reported.length) return plan;
+  const needs = [...previous];
+  for (const need of reported) {
+    const exact = needs.findIndex(
+      (item) => normalize(item.purpose) === normalize(need.purpose),
+    );
+    const area = areaOf(need);
+    const sameArea = area ? needs.filter((item) => areaOf(item) === area) : [];
+    const index =
+      exact >= 0
+        ? exact
+        : sameArea.length === 1
+          ? needs.indexOf(sameArea[0]!)
+          : -1;
+    if (index >= 0) needs[index] = need;
+    else if (needs.length < 3) needs.push(need);
+  }
+  return { ...plan, set: { ...plan.set, needs } };
+}
+
 export function merge(state: State, result: Interpretation) {
   const fields = { ...state.fields };
   const newIdentity = (["product", "sku"] as const).find(
@@ -77,10 +152,15 @@ export function merge(state: State, result: Interpretation) {
       "version",
       "term",
       "alternative",
-      "needs",
     ] as const) {
       if (hadIdentity && result.set[key] === undefined) delete fields[key];
     }
+    if (
+      hadIdentity &&
+      result.primary !== "CLARIFICATION" &&
+      result.set.needs === undefined
+    )
+      delete fields.needs;
   }
   const assign = <K extends Key>(
     key: K,

@@ -40,6 +40,8 @@ const fieldsContract =
   "unitType — user/device/server/license/item/other; licensing — new/renewal/upgrade/expansion. alternative и russianRegistry передавай только со значением true, если требование явное. " +
   "required/preferred — до 8 объектов {name,value} со строками; excluded — до 8 строк; needs — 2–3 объекта {purpose,query,required}, где required обязателен и содержит до 4 объектов {name,value}. " +
   "Остальные значения set — непустые строки до 120 символов; category — ID каталога. Не подставляй null, если данных нет: опусти поле. Платформу, на которой будет работать ПО, возвращай в os, а название запрошенного продукта — в product.";
+const consultation =
+  "Если клиент называет продукт и спрашивает о совместимости или характеристиках, запиши название в product и используй PRODUCT_QUESTION. Для независимых задач выдели отдельные needs с точным назначением каждой. Сохраняй различие между резервным копированием и защитой от угроз. При уточнении общего бюджета или количества не перезаписывай needs, если задачи не изменились.";
 const contract = [
   'Объект: {"primary":"INTENT","secondary":["INTENT"],"set":{},"clear":[],"unknown":[],"conflicts":[],"assumed":[],"tools":[{"tool":"имя","args":{}}],"wording":"direct"}. Только primary обязательно. Без других ключей или Markdown.',
   "INTENT: " + intents.options.join(", "),
@@ -50,6 +52,7 @@ const contract = [
 const compactSystem = [
   system[0],
   "Верни только JSON. Из текущей реплики извлеки новые или изменённые требования. Сохраняй контекст, не выдумывай факты и не угадывай параметры. primary=CLARIFICATION для уточнения прежнего запроса. clear — явный отказ от параметра, unknown — клиент не знает значения, conflicts — несовместимые условия одной реплики.",
+  consultation,
   'Объект: {"primary":"INTENT","secondary":["INTENT"],"set":{},"clear":[],"unknown":[],"conflicts":[]}. Только primary обязательно. Не добавляй других ключей.',
   "INTENT: " + intents.options.join(", "),
   "secondary — до 5 значений INTENT. clear/unknown — до 12 имён полей set, conflicts — до 8 имён. Не добавляй план инструментов, цены и утверждения о совместимости.",
