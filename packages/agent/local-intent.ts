@@ -195,7 +195,9 @@ export function localRecovery(text: string, state: State) {
     )?.[1];
   const employees =
     /(?:^| )([1-9]\d{0,5}) (?:сотрудник|человек)/u.exec(raw)?.[1] ??
-    /(?:^| )человек ([1-9]\d{0,5})(?: |$)/u.exec(raw)?.[1];
+    /(?:^| )(?:сотрудник\p{L}*|человек)(?: (?:уже|теперь|будет|стало))? ([1-9]\d{0,5})(?: |$)/u.exec(
+      raw,
+    )?.[1];
   if (devices) set.devices = Number(devices);
   if (employees) set.employees = Number(employees);
   if (areas.includes("mail") && /\bexchange\b/u.test(raw))

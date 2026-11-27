@@ -301,7 +301,7 @@ test("mixed server needs keep distinct scopes in accepted plans and clarificatio
       text: "Уточню общий бюджет: 180 тысяч рублей, сотрудников теперь 57.",
     });
     const recovered = await agent.send(id, token, {
-      text: "Общий бюджет 200 тысяч рублей на весь проект, теперь 65 сотрудников.",
+      text: "Сотрудников теперь 65, общий бюджет 200 тысяч рублей на весь проект.",
     });
     for (const { reply, state } of [first, next, recovered]) {
       assert.deepEqual(
