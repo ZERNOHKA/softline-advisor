@@ -17,6 +17,10 @@
 
 ## Проверки
 
+- [Итоговая регрессия релиза](FINAL_RELEASE_TESTS.md)
+- [Исходная пользовательская проверка](customer-experience/CUSTOMER_EXPERIENCE_REVIEW.md) и [повторный прогон](customer-experience/CUSTOMER_EXPERIENCE_RECOVERY.md)
+- [Полные синтетические переписки до исправлений](customer-experience/TRANSCRIPTS_BASELINE.md) и [после исправлений](customer-experience/TRANSCRIPTS_RECOVERY.md)
+
 - [Финальная предметная проверка Softline](FINAL_SUBJECT_CHECK.md)
 - [Инженерная ревизия STAGE 07.1](ENGINEERING_QUALITY_REPORT.md)
 - [Релиз и живой двухходовый прогон STAGE 07](STAGE_07_REPORT.md)

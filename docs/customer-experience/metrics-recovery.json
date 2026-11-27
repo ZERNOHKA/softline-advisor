@@ -1,0 +1,613 @@
+{
+  "before_original": {
+    "submitted": 22,
+    "http_200": 10,
+    "external_attempts": 24,
+    "model_turns": 17,
+    "model_success": 5,
+    "local_without_model": 5,
+    "recovered_after_model_failure": 0,
+    "http_model_fail": 12,
+    "contentful": 6,
+    "errors": {
+      "LLM_SCHEMA": 4,
+      "LLM_DEADLINE": 7,
+      "LLM_UNAVAILABLE": 1
+    },
+    "all_browser_ms": {
+      "n": 22,
+      "min": 258,
+      "p50": 24682.0,
+      "p95": 32018,
+      "max": 32019
+    },
+    "successful_model_browser_ms": {
+      "n": 5,
+      "min": 23976,
+      "p50": 25255,
+      "p95": 27294,
+      "max": 27294
+    },
+    "failed_model_browser_ms": {
+      "n": 12,
+      "min": 17414,
+      "p50": 32011.0,
+      "p95": 32019,
+      "max": 32019
+    },
+    "local_browser_ms": {
+      "n": 5,
+      "min": 258,
+      "p50": 277,
+      "p95": 325,
+      "max": 325
+    },
+    "tokens": {
+      "turns_with_both_known": 5,
+      "observed_input": 5673,
+      "observed_output": 1781
+    }
+  },
+  "after_all": {
+    "submitted": 23,
+    "http_200": 23,
+    "external_attempts": 24,
+    "model_turns": 17,
+    "model_success": 8,
+    "local_without_model": 6,
+    "recovered_after_model_failure": 9,
+    "http_model_fail": 0,
+    "contentful": 17,
+    "errors": {
+      "LLM_DEADLINE": 7,
+      "LLM_UNAVAILABLE": 2
+    },
+    "all_browser_ms": {
+      "n": 23,
+      "min": 152,
+      "p50": 23028,
+      "p95": 32380,
+      "max": 32537
+    },
+    "successful_model_browser_ms": {
+      "n": 8,
+      "min": 18651,
+      "p50": 22617.0,
+      "p95": 27143,
+      "max": 27143
+    },
+    "failed_model_browser_ms": {
+      "n": 9,
+      "min": 21437,
+      "p50": 32143,
+      "p95": 32537,
+      "max": 32537
+    },
+    "local_browser_ms": {
+      "n": 6,
+      "min": 152,
+      "p50": 201.5,
+      "p95": 356,
+      "max": 356
+    },
+    "tokens": {
+      "turns_with_both_known": 8,
+      "observed_input": 10888,
+      "observed_output": 4603
+    }
+  },
+  "before_matching_first_two": {
+    "submitted": 12,
+    "http_200": 3,
+    "external_attempts": 19,
+    "model_turns": 12,
+    "model_success": 3,
+    "local_without_model": 0,
+    "recovered_after_model_failure": 0,
+    "http_model_fail": 9,
+    "contentful": 1,
+    "errors": {
+      "LLM_SCHEMA": 2,
+      "LLM_DEADLINE": 7
+    },
+    "all_browser_ms": {
+      "n": 12,
+      "min": 22482,
+      "p50": 32011.0,
+      "p95": 32019,
+      "max": 32019
+    },
+    "successful_model_browser_ms": {
+      "n": 3,
+      "min": 24109,
+      "p50": 25255,
+      "p95": 27294,
+      "max": 27294
+    },
+    "failed_model_browser_ms": {
+      "n": 9,
+      "min": 22482,
+      "p50": 32011,
+      "p95": 32019,
+      "max": 32019
+    },
+    "local_browser_ms": null,
+    "tokens": {
+      "turns_with_both_known": 3,
+      "observed_input": 3399,
+      "observed_output": 917
+    }
+  },
+  "after_matching_first_two": {
+    "submitted": 12,
+    "http_200": 12,
+    "external_attempts": 16,
+    "model_turns": 12,
+    "model_success": 6,
+    "local_without_model": 0,
+    "recovered_after_model_failure": 6,
+    "http_model_fail": 0,
+    "contentful": 7,
+    "errors": {
+      "LLM_UNAVAILABLE": 2,
+      "LLM_DEADLINE": 4
+    },
+    "all_browser_ms": {
+      "n": 12,
+      "min": 18651,
+      "p50": 25086.0,
+      "p95": 32380,
+      "max": 32380
+    },
+    "successful_model_browser_ms": {
+      "n": 6,
+      "min": 18651,
+      "p50": 21931.5,
+      "p95": 27143,
+      "max": 27143
+    },
+    "failed_model_browser_ms": {
+      "n": 6,
+      "min": 21437,
+      "p50": 32066.5,
+      "p95": 32380,
+      "max": 32380
+    },
+    "local_browser_ms": null,
+    "tokens": {
+      "turns_with_both_known": 6,
+      "observed_input": 8134,
+      "observed_output": 3620
+    }
+  },
+  "after_post_final_restart": {
+    "submitted": 13,
+    "http_200": 13,
+    "external_attempts": 9,
+    "model_turns": 7,
+    "model_success": 4,
+    "local_without_model": 6,
+    "recovered_after_model_failure": 3,
+    "http_model_fail": 0,
+    "contentful": 12,
+    "errors": {
+      "LLM_UNAVAILABLE": 1,
+      "LLM_DEADLINE": 2
+    },
+    "all_browser_ms": {
+      "n": 13,
+      "min": 152,
+      "p50": 21437,
+      "p95": 32200,
+      "max": 32200
+    },
+    "successful_model_browser_ms": {
+      "n": 4,
+      "min": 22206,
+      "p50": 23028.5,
+      "p95": 23396,
+      "max": 23396
+    },
+    "failed_model_browser_ms": {
+      "n": 3,
+      "min": 21437,
+      "p50": 32143,
+      "p95": 32200,
+      "max": 32200
+    },
+    "local_browser_ms": {
+      "n": 6,
+      "min": 152,
+      "p50": 201.5,
+      "p95": 356,
+      "max": 356
+    },
+    "tokens": {
+      "turns_with_both_known": 4,
+      "observed_input": 5579,
+      "observed_output": 2426
+    }
+  },
+  "case": {
+    "home": {
+      "submitted": 3,
+      "http_200": 3,
+      "external_attempts": 3,
+      "model_turns": 2,
+      "model_success": 1,
+      "local_without_model": 1,
+      "recovered_after_model_failure": 1,
+      "http_model_fail": 0,
+      "contentful": 2,
+      "errors": {
+        "LLM_DEADLINE": 1
+      },
+      "all_browser_ms": {
+        "n": 3,
+        "min": 179,
+        "p50": 18651,
+        "p95": 32064,
+        "max": 32064
+      },
+      "successful_model_browser_ms": {
+        "n": 1,
+        "min": 18651,
+        "p50": 18651,
+        "p95": 18651,
+        "max": 18651
+      },
+      "failed_model_browser_ms": {
+        "n": 1,
+        "min": 32064,
+        "p50": 32064,
+        "p95": 32064,
+        "max": 32064
+      },
+      "local_browser_ms": {
+        "n": 1,
+        "min": 179,
+        "p50": 179,
+        "p95": 179,
+        "max": 179
+      },
+      "tokens": {
+        "turns_with_both_known": 1,
+        "observed_input": 1271,
+        "observed_output": 343
+      }
+    },
+    "small-business": {
+      "submitted": 3,
+      "http_200": 3,
+      "external_attempts": 2,
+      "model_turns": 2,
+      "model_success": 2,
+      "local_without_model": 1,
+      "recovered_after_model_failure": 0,
+      "http_model_fail": 0,
+      "contentful": 2,
+      "errors": {},
+      "all_browser_ms": {
+        "n": 3,
+        "min": 210,
+        "p50": 21602,
+        "p95": 21657,
+        "max": 21657
+      },
+      "successful_model_browser_ms": {
+        "n": 2,
+        "min": 21602,
+        "p50": 21629.5,
+        "p95": 21657,
+        "max": 21657
+      },
+      "failed_model_browser_ms": null,
+      "local_browser_ms": {
+        "n": 1,
+        "min": 210,
+        "p50": 210,
+        "p95": 210,
+        "max": 210
+      },
+      "tokens": {
+        "turns_with_both_known": 2,
+        "observed_input": 2759,
+        "observed_output": 1177
+      }
+    },
+    "mail-files": {
+      "submitted": 1,
+      "http_200": 1,
+      "external_attempts": 2,
+      "model_turns": 1,
+      "model_success": 0,
+      "local_without_model": 0,
+      "recovered_after_model_failure": 1,
+      "http_model_fail": 0,
+      "contentful": 0,
+      "errors": {
+        "LLM_DEADLINE": 1
+      },
+      "all_browser_ms": {
+        "n": 1,
+        "min": 32537,
+        "p50": 32537,
+        "p95": 32537,
+        "max": 32537
+      },
+      "successful_model_browser_ms": null,
+      "failed_model_browser_ms": {
+        "n": 1,
+        "min": 32537,
+        "p50": 32537,
+        "p95": 32537,
+        "max": 32537
+      },
+      "local_browser_ms": null,
+      "tokens": {
+        "turns_with_both_known": 0,
+        "observed_input": 0,
+        "observed_output": 0
+      }
+    },
+    "mail-files-final": {
+      "submitted": 3,
+      "http_200": 3,
+      "external_attempts": 4,
+      "model_turns": 3,
+      "model_success": 2,
+      "local_without_model": 0,
+      "recovered_after_model_failure": 1,
+      "http_model_fail": 0,
+      "contentful": 3,
+      "errors": {
+        "LLM_DEADLINE": 1
+      },
+      "all_browser_ms": {
+        "n": 3,
+        "min": 23029,
+        "p50": 23396,
+        "p95": 32380,
+        "max": 32380
+      },
+      "successful_model_browser_ms": {
+        "n": 2,
+        "min": 23029,
+        "p50": 23212.5,
+        "p95": 23396,
+        "max": 23396
+      },
+      "failed_model_browser_ms": {
+        "n": 1,
+        "min": 32380,
+        "p50": 32380,
+        "p95": 32380,
+        "max": 32380
+      },
+      "local_browser_ms": null,
+      "tokens": {
+        "turns_with_both_known": 2,
+        "observed_input": 2969,
+        "observed_output": 1465
+      }
+    },
+    "domestic": {
+      "submitted": 2,
+      "http_200": 2,
+      "external_attempts": 2,
+      "model_turns": 2,
+      "model_success": 1,
+      "local_without_model": 0,
+      "recovered_after_model_failure": 1,
+      "http_model_fail": 0,
+      "contentful": 1,
+      "errors": {
+        "LLM_UNAVAILABLE": 1
+      },
+      "all_browser_ms": {
+        "n": 2,
+        "min": 21437,
+        "p50": 24290.0,
+        "p95": 27143,
+        "max": 27143
+      },
+      "successful_model_browser_ms": {
+        "n": 1,
+        "min": 27143,
+        "p50": 27143,
+        "p95": 27143,
+        "max": 27143
+      },
+      "failed_model_browser_ms": {
+        "n": 1,
+        "min": 21437,
+        "p50": 21437,
+        "p95": 21437,
+        "max": 21437
+      },
+      "local_browser_ms": null,
+      "tokens": {
+        "turns_with_both_known": 1,
+        "observed_input": 1279,
+        "observed_output": 657
+      }
+    },
+    "purchase": {
+      "submitted": 2,
+      "http_200": 2,
+      "external_attempts": 2,
+      "model_turns": 2,
+      "model_success": 1,
+      "local_without_model": 0,
+      "recovered_after_model_failure": 1,
+      "http_model_fail": 0,
+      "contentful": 1,
+      "errors": {
+        "LLM_UNAVAILABLE": 1
+      },
+      "all_browser_ms": {
+        "n": 2,
+        "min": 22206,
+        "p50": 24979.0,
+        "p95": 27752,
+        "max": 27752
+      },
+      "successful_model_browser_ms": {
+        "n": 1,
+        "min": 22206,
+        "p50": 22206,
+        "p95": 22206,
+        "max": 22206
+      },
+      "failed_model_browser_ms": {
+        "n": 1,
+        "min": 27752,
+        "p50": 27752,
+        "p95": 27752,
+        "max": 27752
+      },
+      "local_browser_ms": null,
+      "tokens": {
+        "turns_with_both_known": 1,
+        "observed_input": 1356,
+        "observed_output": 627
+      }
+    },
+    "newcomer": {
+      "submitted": 3,
+      "http_200": 3,
+      "external_attempts": 6,
+      "model_turns": 3,
+      "model_success": 0,
+      "local_without_model": 0,
+      "recovered_after_model_failure": 3,
+      "http_model_fail": 0,
+      "contentful": 2,
+      "errors": {
+        "LLM_DEADLINE": 3
+      },
+      "all_browser_ms": {
+        "n": 3,
+        "min": 32069,
+        "p50": 32200,
+        "p95": 32313,
+        "max": 32313
+      },
+      "successful_model_browser_ms": null,
+      "failed_model_browser_ms": {
+        "n": 3,
+        "min": 32069,
+        "p50": 32200,
+        "p95": 32313,
+        "max": 32313
+      },
+      "local_browser_ms": null,
+      "tokens": {
+        "turns_with_both_known": 0,
+        "observed_input": 0,
+        "observed_output": 0
+      }
+    },
+    "purchase-quote": {
+      "submitted": 4,
+      "http_200": 4,
+      "external_attempts": 0,
+      "model_turns": 0,
+      "model_success": 0,
+      "local_without_model": 4,
+      "recovered_after_model_failure": 0,
+      "http_model_fail": 0,
+      "contentful": 4,
+      "errors": {},
+      "all_browser_ms": {
+        "n": 4,
+        "min": 152,
+        "p50": 204.5,
+        "p95": 356,
+        "max": 356
+      },
+      "successful_model_browser_ms": null,
+      "failed_model_browser_ms": null,
+      "local_browser_ms": {
+        "n": 4,
+        "min": 152,
+        "p50": 204.5,
+        "p95": 356,
+        "max": 356
+      },
+      "tokens": {
+        "turns_with_both_known": 0,
+        "observed_input": 0,
+        "observed_output": 0
+      }
+    },
+    "unseen-backup": {
+      "submitted": 1,
+      "http_200": 1,
+      "external_attempts": 2,
+      "model_turns": 1,
+      "model_success": 0,
+      "local_without_model": 0,
+      "recovered_after_model_failure": 1,
+      "http_model_fail": 0,
+      "contentful": 1,
+      "errors": {
+        "LLM_DEADLINE": 1
+      },
+      "all_browser_ms": {
+        "n": 1,
+        "min": 32143,
+        "p50": 32143,
+        "p95": 32143,
+        "max": 32143
+      },
+      "successful_model_browser_ms": null,
+      "failed_model_browser_ms": {
+        "n": 1,
+        "min": 32143,
+        "p50": 32143,
+        "p95": 32143,
+        "max": 32143
+      },
+      "local_browser_ms": null,
+      "tokens": {
+        "turns_with_both_known": 0,
+        "observed_input": 0,
+        "observed_output": 0
+      }
+    },
+    "unseen-endpoint": {
+      "submitted": 1,
+      "http_200": 1,
+      "external_attempts": 1,
+      "model_turns": 1,
+      "model_success": 1,
+      "local_without_model": 0,
+      "recovered_after_model_failure": 0,
+      "http_model_fail": 0,
+      "contentful": 1,
+      "errors": {},
+      "all_browser_ms": {
+        "n": 1,
+        "min": 23028,
+        "p50": 23028,
+        "p95": 23028,
+        "max": 23028
+      },
+      "successful_model_browser_ms": {
+        "n": 1,
+        "min": 23028,
+        "p50": 23028,
+        "p95": 23028,
+        "max": 23028
+      },
+      "failed_model_browser_ms": null,
+      "local_browser_ms": null,
+      "tokens": {
+        "turns_with_both_known": 1,
+        "observed_input": 1254,
+        "observed_output": 334
+      }
+    }
+  }
+}

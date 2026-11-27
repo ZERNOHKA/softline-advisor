@@ -1,0 +1,72 @@
+{
+  "submitted": 22,
+  "completed": 10,
+  "failed": 12,
+  "model_attempts": 24,
+  "unknown_cost_turns": 0,
+  "model_turns": 17,
+  "model_ok_turns": 5,
+  "successful_model_ms": {
+    "count": 5,
+    "min": 23976,
+    "median": 25255,
+    "max": 27294
+  },
+  "model_free_ms": {
+    "count": 5,
+    "min": 258,
+    "median": 277,
+    "max": 325
+  },
+  "failed_ms": {
+    "count": 12,
+    "min": 17414,
+    "median": 32011.0,
+    "max": 32019
+  },
+  "errors": {
+    "LLM_SCHEMA": 4,
+    "LLM_DEADLINE": 7,
+    "LLM_UNAVAILABLE": 1
+  },
+  "by_case": {
+    "mail-files": {
+      "turns": 3,
+      "calls": 4,
+      "ok": 0
+    },
+    "small-business": {
+      "turns": 4,
+      "calls": 4,
+      "ok": 2
+    },
+    "home": {
+      "turns": 2,
+      "calls": 2,
+      "ok": 2
+    },
+    "purchase": {
+      "turns": 6,
+      "calls": 4,
+      "ok": 4
+    },
+    "domestic": {
+      "turns": 3,
+      "calls": 4,
+      "ok": 0
+    },
+    "newcomer": {
+      "turns": 4,
+      "calls": 6,
+      "ok": 2
+    }
+  },
+  "catalog": {
+    "date": "2026-11-25 14:12",
+    "sha": "27eaec9e77942c61d58b3c04dcaa8991c707dc0fcb64a6442a7408d9908cb148",
+    "offers": 136040,
+    "cardOccurrences": 14,
+    "unique": 7,
+    "nonMatching": []
+  }
+}
