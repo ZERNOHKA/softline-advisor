@@ -35,7 +35,11 @@ export function fresh(id: string, revision = 0): State {
 }
 export class Sessions {
   private db: DatabaseSync;
-  constructor(path: string) {
+  private cleanup?: ReturnType<typeof setInterval>;
+  constructor(
+    path: string,
+    private readonly idleTtlMs?: number,
+  ) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     try {
@@ -61,8 +65,34 @@ export class Sessions {
       this.db.close();
       throw e;
     }
+    if (idleTtlMs !== undefined)
+      this.cleanup = setInterval(() => this.removeExpired(), 60_000).unref();
+  }
+  private cutoff() {
+    return this.idleTtlMs === undefined
+      ? null
+      : new Date(Date.now() - this.idleTtlMs).toISOString();
+  }
+  private removeExpired() {
+    const cutoff = this.cutoff();
+    this.db.exec("BEGIN");
+    try {
+      this.db
+        .prepare(
+          "DELETE FROM agent_turn_receipts WHERE session_id IN (SELECT id FROM agent_sessions WHERE updated_at <= ?)",
+        )
+        .run(cutoff);
+      this.db
+        .prepare("DELETE FROM agent_sessions WHERE updated_at <= ?")
+        .run(cutoff);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
   close() {
+    if (this.cleanup) clearInterval(this.cleanup);
     this.db.close();
   }
   create() {
@@ -77,9 +107,12 @@ export class Sessions {
   read(id: string, token: string) {
     if (!/^[A-Za-z0-9_-]{43}$/.test(token))
       throw new AgentError("SESSION_NOT_FOUND", 404);
+    const cutoff = this.cutoff();
     const row = this.db
-      .prepare("SELECT token_hash,state,trace FROM agent_sessions WHERE id=?")
-      .get(id);
+      .prepare(
+        "SELECT token_hash,state,trace FROM agent_sessions WHERE id=? AND (? IS NULL OR updated_at > ?)",
+      )
+      .get(id, cutoff, cutoff);
     if (
       !row ||
       !timingSafeEqual(
@@ -110,9 +143,10 @@ export class Sessions {
     const next = { ...state, revision: expected + 1 };
     if (receipt) this.db.exec("BEGIN IMMEDIATE");
     try {
+      const cutoff = this.cutoff();
       const result = this.db
         .prepare(
-          "UPDATE agent_sessions SET revision=?,state=?,trace=?,updated_at=? WHERE id=? AND revision=?",
+          "UPDATE agent_sessions SET revision=?,state=?,trace=?,updated_at=? WHERE id=? AND revision=? AND (? IS NULL OR updated_at > ?)",
         )
         .run(
           next.revision,
@@ -121,6 +155,8 @@ export class Sessions {
           new Date().toISOString(),
           state.id,
           expected,
+          cutoff,
+          cutoff,
         );
       if (result.changes !== 1) throw new AgentError("SESSION_CHANGED", 409);
       if (receipt) {

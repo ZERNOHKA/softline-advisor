@@ -17,7 +17,7 @@
     "test:e2e": "playwright test",
     "test:e2e:live": "node --env-file-if-exists=.env tests/e2e/live.mjs",
     "agent": "node --env-file-if-exists=.env dist/scripts/agent-cli.js",
-    "test": "npm run build && node --test dist/tests/*.test.js && python -m unittest discover -s tests -p test_*.py",
+    "test": "npm run build && node --test --test-concurrency=1 dist/tests/*.test.js && python -m unittest discover -s tests -p test_*.py",
     "import": "python scripts/import_catalog.py",
     "audit": "python scripts/audit.py",
     "knowledge:import": "python scripts/knowledge_import.py",

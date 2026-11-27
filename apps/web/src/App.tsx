@@ -22,6 +22,12 @@ import {
   type KeyboardEvent,
 } from "react";
 import type { Input } from "../../../packages/agent/contracts.js";
+import {
+  demoBusiness,
+  demoKnown,
+  demoFollowUp,
+  demoCompare,
+} from "../../../packages/agent/demo-scenarios.js";
 import { friendlyError, type Turn } from "./api";
 import { useAdvisor } from "./useAdvisor";
 import { Catalog } from "./Catalog";
@@ -39,7 +45,7 @@ const suggestions = [
   {
     title: "Подобрать решение",
     detail: "Подобрать защиту для 35 рабочих станций",
-    text: "Чем защитить 35 офисных компьютеров от вирусов? Один филиал, Windows 11.",
+    text: demoBusiness,
     icon: Layers,
   },
   {
@@ -56,12 +62,20 @@ const suggestions = [
   },
 ];
 
+const demoSuggestions = [
+  { ...suggestions[0]!, text: demoKnown },
+  suggestions[1]!,
+  { ...suggestions[2]!, text: demoCompare },
+];
+
 function Welcome({
   disabled,
   send,
+  demo,
 }: {
   disabled: boolean;
   send: (text: string) => void;
+  demo: boolean;
 }) {
   return (
     <div className="welcome">
@@ -69,29 +83,35 @@ function Welcome({
         <MessagesSquare size={36} strokeWidth={1.5} aria-hidden />
       </div>
       <h2>Чем помочь?</h2>
-      <p>Найдите продукт или опишите задачу своими словами.</p>
+      <p>
+        {demo
+          ? "Выберите учебный пример или найдите предложение по артикулу."
+          : "Найдите продукт или опишите задачу своими словами."}
+      </p>
       <div className="suggestions">
-        {suggestions.map(({ title, detail, text, icon: Icon }) => (
-          <button
-            key={title}
-            disabled={disabled}
-            className="suggestion"
-            onClick={() => send(text)}
-          >
-            <span className="suggestion-icon">
-              <Icon size={22} strokeWidth={1.7} aria-hidden />
-            </span>
-            <span>
-              <strong>{title}</strong>
-              <small>{detail}</small>
-            </span>
-            <ArrowDownRight
-              className="suggestion-arrow"
-              size={16}
-              aria-hidden
-            />
-          </button>
-        ))}
+        {(demo ? demoSuggestions : suggestions).map(
+          ({ title, detail, text, icon: Icon }) => (
+            <button
+              key={title}
+              disabled={disabled}
+              className="suggestion"
+              onClick={() => send(text)}
+            >
+              <span className="suggestion-icon">
+                <Icon size={22} strokeWidth={1.7} aria-hidden />
+              </span>
+              <span>
+                <strong>{title}</strong>
+                <small>{detail}</small>
+              </span>
+              <ArrowDownRight
+                className="suggestion-arrow"
+                size={16}
+                aria-hidden
+              />
+            </button>
+          ),
+        )}
       </div>
     </div>
   );
@@ -299,7 +319,11 @@ export function App() {
               ref={list}
             >
               {!hasMessages ? (
-                <Welcome disabled={active} send={sendText} />
+                <Welcome
+                  disabled={active}
+                  send={sendText}
+                  demo={status?.demo === true}
+                />
               ) : (
                 <>
                   <div
@@ -420,11 +444,31 @@ export function App() {
               )}
             </div>
             <form className="composer" onSubmit={submit}>
+              {status?.demo ? (
+                <div className="demo-notice">
+                  <span id="demo-data-notice">
+                    Синтетический каталог. Не вводите персональные данные.
+                  </span>
+                  {state?.primary === "PRODUCT_RECOMMENDATION" ? (
+                    <button
+                      type="button"
+                      className="button text-button"
+                      disabled={active}
+                      onClick={() => sendText(demoFollowUp)}
+                    >
+                      Уточнить: только рабочие станции
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="composer-row">
                 <textarea
                   ref={input}
                   id="message-input"
                   aria-label="Сообщение консультанту"
+                  aria-describedby={
+                    status?.demo ? "demo-data-notice" : undefined
+                  }
                   rows={1}
                   value={draft}
                   readOnly={active}

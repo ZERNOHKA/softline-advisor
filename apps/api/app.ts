@@ -11,16 +11,19 @@ import { product, search } from "../../packages/core/search.js";
 import { snapshot } from "../../packages/database/connection.js";
 import type { Agent } from "../../packages/agent/core.js";
 import { agentRoutes } from "./agent.js";
+import { demoRateLimits } from "./public-demo.js";
 
 export function createApp(
   db: DatabaseSync,
   agent?: Agent,
   localDiagnostics = false,
   frontendPath?: string,
+  publicDemo = false,
 ) {
   const app = express();
   app.disable("x-powered-by");
   app.set("query parser", "simple");
+  if (publicDemo) app.use("/api", demoRateLimits());
   app.get("/api/health", (_req, res) => {
     const row = db.prepare("SELECT run_id FROM catalog_state").get();
     res
@@ -89,7 +92,11 @@ export function createApp(
       });
     });
   }
-  if (agent) app.use("/api/agent", agentRoutes(agent, localDiagnostics));
+  if (agent)
+    app.use(
+      "/api/agent",
+      agentRoutes(agent, !publicDemo && localDiagnostics, publicDemo),
+    );
   if (frontendPath) {
     app.use((_req, res, next) => {
       res.set({

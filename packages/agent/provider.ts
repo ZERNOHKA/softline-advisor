@@ -205,6 +205,7 @@ export class ChatCompletions implements Provider {
   constructor(
     private settings: Config,
     private request = fetch,
+    private demo?: { texts: ReadonlySet<string>; consume: () => void },
   ) {
     this.endpoint = new URL(settings.AGENT_LLM_BASE_URL);
     this.slots = new RequestSlots(settings.AGENT_LLM_CONCURRENCY);
@@ -228,17 +229,30 @@ export class ChatCompletions implements Provider {
     state: State,
     budgetMs?: number,
   ): Promise<ProviderResult & { elapsedMs: number }> {
+    if (this.demo && !this.demo.texts.has(text))
+      throw new AgentError("LLM_DEMO_INPUT", 422);
     const compact = this.settings.AGENT_LLM_CONTRACT === "compact";
+    const history = state.history.filter((m) => m.role === "client");
     const context = JSON.stringify({
       text,
       primary: state.primary,
-      fields: state.fields,
+      fields: this.demo
+        ? Object.fromEntries(
+            Object.entries(state.fields).filter(
+              ([, field]) =>
+                typeof field.value === "number" ||
+                typeof field.value === "boolean",
+            ),
+          )
+        : state.fields,
       pending: state.pending.map((p) => p.key),
       found: state.found,
-      history: state.history
-        .filter((m) => m.role === "client")
-        .slice(-2)
-        .map((m) => m.text.slice(0, 800)),
+      history: this.demo
+        ? history
+            .filter((m) => this.demo!.texts.has(m.text))
+            .slice(-1)
+            .map((m) => m.text)
+        : history.slice(-2).map((m) => m.text.slice(0, 800)),
     });
     const systemText = compact
       ? compactSystem
@@ -396,10 +410,11 @@ export class ChatCompletions implements Provider {
         Math.max(1, Math.ceil(Math.min(s.AGENT_LLM_TIMEOUT_MS, remaining()))),
       );
       const signal = AbortSignal.any([deadline, timeout]);
-      attempts++;
       let failure: AgentError;
       let retryMs = 0;
       try {
+        this.demo?.consume();
+        attempts++;
         const headersStarted = performance.now();
         const res = await this.request(this.endpoint, {
           method: "POST",
@@ -502,10 +517,22 @@ export class ChatCompletions implements Provider {
     throw new AgentError("LLM_UNAVAILABLE", 503, attempts, timing);
   }
 }
-export function configureProvider(env: NodeJS.ProcessEnv) {
+export function configureProvider(
+  env: NodeJS.ProcessEnv,
+  demo?: { texts: ReadonlySet<string>; consume: () => void },
+) {
   if (env.AGENT_LLM_ENABLED !== "true" || !env.AGENT_LLM_API_KEY?.trim())
     return null;
-  const parsed = config.safeParse(env);
+  const parsed = config.safeParse(
+    demo
+      ? {
+          ...env,
+          AGENT_LLM_RETRIES: "0",
+          AGENT_LLM_MAX_TOKENS: "640",
+          AGENT_LLM_CONCURRENCY: "2",
+        }
+      : env,
+  );
   if (!parsed.success) throw new AgentError("LLM_INVALID_CONFIGURATION");
-  return new ChatCompletions(parsed.data);
+  return new ChatCompletions(parsed.data, fetch, demo);
 }

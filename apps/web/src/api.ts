@@ -11,6 +11,7 @@ export type AgentStatus = {
   status: "READY" | "LLM_NOT_CONFIGURED";
   mode: string;
   diagnostics: boolean;
+  demo?: true;
 };
 export type Turn = { input: Input; id: string };
 export type SearchResult = ReturnType<typeof search>;
@@ -128,6 +129,12 @@ export const api = {
 
 export function friendlyError(error: unknown) {
   const code = error instanceof ApiError ? error.code : "";
+  if (code === "LLM_DEMO_INPUT")
+    return "Для подбора на демостенде используйте готовый пример и кнопку уточнения. Поиск по артикулу доступен в каталоге.";
+  if (code === "LLM_DEMO_BUDGET")
+    return "Бюджет модели на демостенде исчерпан. Каталог и сравнение доступны.";
+  if (code === "DEMO_RATE_LIMIT")
+    return "Достигнут лимит запросов демостенда. Попробуйте через минуту.";
   if (code === "NETWORK")
     return "Связь с сервером прервалась. Когда она восстановится, повторите запрос.";
   if (

@@ -405,6 +405,16 @@ a {
 .composer textarea[readonly] {
   opacity: 0.76;
 }
+.demo-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+  font-size: 0.8125rem;
+}
+
 .composer-hint {
   min-height: 25px;
   display: flex;

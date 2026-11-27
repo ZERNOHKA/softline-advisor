@@ -21,7 +21,11 @@ function body(res: Response, state: unknown) {
   res.json({ state });
 }
 
-export function agentRoutes(agent: Agent, traceEnabled: boolean) {
+export function agentRoutes(
+  agent: Agent,
+  traceEnabled: boolean,
+  publicDemo = false,
+) {
   const router = express.Router();
   router.use((_req, res, next) => {
     res.set("Cache-Control", "no-store");
@@ -33,6 +37,7 @@ export function agentRoutes(agent: Agent, traceEnabled: boolean) {
       status: agent.provider ? "READY" : "LLM_NOT_CONFIGURED",
       mode: agent.provider?.mode ?? "disabled",
       diagnostics: traceEnabled,
+      ...(publicDemo ? { demo: true } : {}),
     }),
   );
   router.post("/sessions", (_req, res) => {
@@ -70,7 +75,10 @@ export function agentRoutes(agent: Agent, traceEnabled: boolean) {
       return state.quote;
     }
     const quote = currentDraft();
-    const bytes = await renderQuotePdf(quote, customer).catch(() => {
+    const bytes = await renderQuotePdf(
+      quote,
+      publicDemo ? undefined : customer,
+    ).catch(() => {
       throw new AgentError("QUOTE_EXPORT_UNAVAILABLE", 503);
     });
     currentDraft();
