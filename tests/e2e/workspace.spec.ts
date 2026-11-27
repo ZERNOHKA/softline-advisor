@@ -213,6 +213,12 @@ test("provider deadline preserves text, supports retry and never displays intern
   await page.getByRole("button", { name: "Вернуться к консультанту" }).click();
   await page.getByRole("button", { name: "Повторить запрос" }).click();
   await expect(alert).toHaveCount(0);
+  await expect(history(page).locator(".message.agent")).toContainText(
+    "Назначение по каталогу — Защита рабочих станций.",
+  );
+  await expect(history(page).locator(".message.agent")).toContainText(
+    /Не подтверждено — .*совместимость с ОС/u,
+  );
   await expect(history(page).getByText(/Чем защитить 35 офисных/)).toHaveCount(
     1,
   );
@@ -232,6 +238,7 @@ test("zero price, literal message rendering and same-origin document policy", as
   await message(page).fill("Сколько стоит предложение с ID 504?");
   await message(page).press("Enter");
   await expect(card(page, "504")).toContainText("Цена по запросу");
+  await expect(history(page)).toContainText("Цена по снимку не подтверждена");
   await message(page).fill("Покажите <i>пример</i>.");
   await message(page).press("Enter");
   await expect(history(page)).toContainText("Покажите <i>пример</i>.");
@@ -352,4 +359,68 @@ test("client to client session isolation, no diagnostic UI when disabled and thr
   } finally {
     await second.close();
   }
+});
+
+test("chat explains the catalog facts and keeps them after reload", async ({
+  page,
+}) => {
+  await openWorkspace(page);
+  const replies = history(page).locator(".message.agent .bubble");
+  let count = 0;
+  const send = async (text: string) => {
+    const next = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith("/messages"),
+    );
+    await message(page).fill(text);
+    await message(page).press("Enter");
+    const response = await next;
+    expect(response.status()).toBe(200);
+    const { reply } = await response.json();
+    expect(reply.metrics.llmCalls).toBe(0);
+    await expect(replies).toHaveCount(++count);
+    return replies.last();
+  };
+
+  const found = await send(
+    "Найдите L16-02SWS701. Какие предложения у этого артикула?",
+  );
+  await expect(found).toContainText("2 предложения по артикулу L16-02SWS701");
+  await expect(found).toContainText("Lingvo");
+  await expect(found).toContainText(/4\s230\s₽/u);
+
+  const compared = await send(
+    "Сравните карточки ID 413898, ID 418864 по цене и редакции.",
+  );
+  await expect(compared).toContainText(/Совпадают.*4\s230\s₽.*36 мес\./su);
+  await expect(compared).toContainText(
+    /Различаются.*ID 413898 — Полная версия, ID 418864 — Подписка/su,
+  );
+  await expect(compared).toContainText(
+    "Тип организации · ID 413898 — Коммерческая, ID 418864 — Академическая",
+  );
+  await expect(compared).toContainText("Редакция — не подтверждено");
+
+  const ambiguous = await send("А он поддерживает Linux?");
+  await expect(ambiguous).toContainText("О каком предложении вы спрашиваете?");
+  await expect(ambiguous).toContainText("второй вариант");
+  await expect(ambiguous).not.toContainText(/совместимость.+указана/iu);
+
+  const focused = await send("Второй вариант");
+  await expect(focused).toContainText("ID 418864");
+  const compatibility = await send("А он поддерживает Linux?");
+  await expect(compatibility).toContainText(
+    "совместимость предложения 418864 с Linux не подтверждена",
+  );
+  await expect(
+    page.getByRole("button", { name: "Подтвердить выбор" }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Черновик КП" })).toHaveCount(
+    0,
+  );
+  const saved = await replies.allTextContents();
+  await page.reload();
+  await expect(replies).toHaveCount(saved.length);
+  expect(await replies.allTextContents()).toEqual(saved);
 });

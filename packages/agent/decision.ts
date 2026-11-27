@@ -745,7 +745,6 @@ export function decide(
       needs,
       alternative,
       specialConditions: independentQuestions,
-      helpful: plan.wording === "helpful",
     };
     if (reason) {
       phase("ESCALATE");

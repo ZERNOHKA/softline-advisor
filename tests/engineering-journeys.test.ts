@@ -343,3 +343,30 @@ test("engineering keeps the second offer for a read-only Linux follow-up", async
     db.close();
   }
 });
+
+test("engineering comparison explains a verified price without comparing it to an unknown price", async () => {
+  const db = openCatalog(
+    process.env.CATALOG_DB ?? "data/processed/catalog.sqlite",
+  );
+  const sessions = new Sessions(":memory:");
+  const agent = new Agent(db, sessions, null);
+  const { id, token } = sessions.create();
+  try {
+    const { reply } = await agent.send(id, token, {
+      text: "Сравните карточки ID 504, ID 413898 по цене.",
+    });
+    const price =
+      reply.text
+        .split("\n")
+        .find((line) => line.startsWith("Цена по снимку")) ?? "";
+    assert.match(price, /ID 504 — не подтверждено/u);
+    assert.match(price, /ID 413898 — 4\s230\s₽/u);
+    assert.doesNotMatch(reply.text, /\b0\s₽|дешевле|дороже/u);
+    assert.equal(reply.metrics?.llmCalls, 0);
+    assert.equal(reply.proposal, null);
+    assert.equal(reply.quoteReady, false);
+  } finally {
+    sessions.close();
+    db.close();
+  }
+});

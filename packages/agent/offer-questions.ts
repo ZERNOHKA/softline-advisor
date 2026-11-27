@@ -128,7 +128,10 @@ export function answerCompatibility(
         pending: [
           {
             key: "offer_reference",
-            text: "Какое предложение проверить? Напишите «Покажи карточку ID …» и повторите вопрос.",
+            text:
+              prior.length > 1
+                ? `О каком предложении вы спрашиваете? Например, напишите «второй вариант» или «Покажи карточку ID ${prior[0]!.id}», затем повторите вопрос про ${compatibility}.`
+                : `Какое предложение проверить на совместимость с ${compatibility}? Укажите ID карточки.`,
             reason: "В диалоге нет единственной карточки для этого вопроса.",
           },
         ],
@@ -136,6 +139,7 @@ export function answerCompatibility(
       {
         products: prior,
         evaluations: state.last?.evaluations ?? [],
+        comparison: state.last?.comparison ?? null,
         readOnly: true,
       },
     );

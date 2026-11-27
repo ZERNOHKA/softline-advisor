@@ -10,6 +10,11 @@ import type {
 } from "./contracts.js";
 import type { z } from "zod";
 import { agreementBlocked } from "./policy.js";
+import {
+  summarizeComparison,
+  summarizeOffers,
+  summarizeRecommendations,
+} from "./response-summary.js";
 import type { KnowledgeHit, KnowledgeResult } from "../knowledge/search.js";
 export function inputText(value: z.infer<typeof action>) {
   if (value.type === "handoff") return "Запрос передачи специалисту";
@@ -34,7 +39,7 @@ type Content = {
   specialConditions?: boolean;
   appliedQuery?: string | null | undefined;
   costStatus?: string | undefined;
-  helpful?: boolean;
+
   readOnly?: boolean;
   focusedOfferId?: string;
   compatibility?: { offerId: string; os: string; confirmed: boolean };
@@ -186,21 +191,34 @@ export function compose(state: State, content: Content): Response {
           : products.length
             ? "RESULTS"
             : "ANSWER";
-  const intro = content.quote
-    ? "Подготовлен локальный черновик по согласованным позициям."
-    : content.handoff
-      ? "Подготовлена локальная запись для передачи специалисту. Отправка ещё не выполнена."
-      : state.phase === "AWAIT_CONFIRMATION"
-        ? "Проверьте выбранные позиции и подтвердите набор."
-        : products.length
-          ? content.helpful
-            ? "Вот варианты и данные, которые удалось проверить по каталогу."
-            : "Найдены предложения в каталоге."
-          : state.pending.length
-            ? "Для подбора нужно уточнение."
-            : content.confirmed?.length
-              ? "Найдены подтверждённые сведения в справке."
-              : "В проверенной выдаче нет подтверждённых подходящих предложений.";
+  const recommend = [state.primary, ...state.secondary].includes(
+    "PRODUCT_RECOMMENDATION",
+  );
+  let intro = "";
+  if (content.quote) {
+    intro = "Подготовлен локальный черновик по согласованным позициям.";
+  } else if (state.phase === "AWAIT_CONFIRMATION" && !content.handoff) {
+    intro = "Проверьте выбранные позиции и подтвердите набор.";
+  } else if (!content.readOnly) {
+    if (content.comparison) {
+      intro = summarizeComparison(content.comparison, products);
+    } else if (products.length) {
+      const sku =
+        state.fields.sku?.origin === "CLIENT" && state.fields.sku.value
+          ? state.fields.sku.value
+          : undefined;
+      intro = recommend
+        ? summarizeRecommendations(products, content.evaluations ?? [])
+        : summarizeOffers(products, sku);
+    } else if (
+      !state.pending.length &&
+      !content.confirmed?.length &&
+      !content.handoff &&
+      !content.missingDocumentation
+    ) {
+      intro = "В проверенной выдаче нет подтверждённых подходящих предложений.";
+    }
+  }
   const compatibility = content.compatibility;
   const answer = compatibility
     ? compatibility.confirmed
@@ -226,11 +244,26 @@ export function compose(state: State, content: Content): Response {
         `${need.purpose} — подходящие предложения в проверенной выдаче не найдены.`,
     );
   return {
-    text:
-      [content.reference?.text ?? answer, ...missingNeeds].join("\n") +
-      (content.confirmed?.length
-        ? "\n\n" + content.confirmed.map((h) => h.text).join("\n\n")
-        : ""),
+    text: [
+      content.reference?.text ?? answer,
+      ...missingNeeds,
+      ...(!content.reference && !compatibility
+        ? state.pending.map((question) => question.text)
+        : []),
+      ...(content.missingDocumentation
+        ? [
+            "Не удалось подтвердить ответ на этот вопрос по доступным документам.",
+          ]
+        : []),
+      ...(content.confirmed ?? []).map((hit) => hit.text),
+      ...(content.handoff
+        ? [
+            "Подготовлена локальная запись для передачи специалисту. Отправка ещё не выполнена.",
+          ]
+        : []),
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
     type,
     phase: state.phase,
     questions: state.pending,
