@@ -1,0 +1,21 @@
+:root {
+  font:
+    15px/1.5 "Segoe UI",
+    system-ui,
+    sans-serif;
+  color: #231f23;
+  background: #f5f4f3;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  --paper: #fff;
+  --surface: #f6f5f4;
+  --line: #e1dedc;
+  --ink: #231f23;
+  --muted: #625c62;
+  --accent: #801a35;
+  --accent-hover: #631028;
+  --accent-soft: #f8edf0;
+  --positive: #276344;
+  --radius: 12px;
+  color-scheme: light;
+}

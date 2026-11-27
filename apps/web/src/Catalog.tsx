@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, Search } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 import { api, friendlyError, type SearchResult } from "./api";
-import { ProductCard } from "./Results";
+import { ProductCard } from "./ProductCard";
 
 export function Catalog({
   initialQuery,

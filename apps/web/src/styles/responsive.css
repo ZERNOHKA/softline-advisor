@@ -1,0 +1,237 @@
+@media (max-height: 800px) and (min-width: 761px) {
+  .advisor-grid {
+    min-height: 510px;
+  }
+  .panel-heading {
+    padding-top: 14px;
+    padding-bottom: 12px;
+  }
+  .welcome-icon {
+    width: 60px;
+    height: 60px;
+    margin-bottom: 10px;
+  }
+  .welcome p {
+    margin-bottom: 17px;
+  }
+  .suggestion {
+    min-height: 64px;
+  }
+}
+@media (max-width: 1050px) {
+  .workspace,
+  .topbar-inner,
+  .footer {
+    width: calc(100% - 40px);
+  }
+  .advisor-grid {
+    gap: 14px;
+  }
+  .suggestion-icon {
+    width: 30px;
+    padding-right: 6px;
+  }
+  .suggestion {
+    gap: 8px;
+  }
+  .catalog-results {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 760px) {
+  .workspace,
+  .topbar-inner,
+  .footer {
+    width: calc(100% - 24px);
+  }
+  .topbar-inner {
+    grid-template-columns: 1fr auto;
+    column-gap: 6px;
+    row-gap: 6px;
+    padding-top: 9px;
+  }
+  .brand {
+    gap: 8px;
+  }
+  .brand-icon {
+    width: 35px;
+    height: 35px;
+    border-radius: 8px;
+  }
+  .brand-icon svg {
+    width: 20px;
+    height: 20px;
+  }
+  .brand h1 {
+    font-size: 1.2rem;
+  }
+  .brand p {
+    font-size: 0.76rem;
+  }
+  .topbar nav {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    justify-content: center;
+    border-top: 1px solid var(--line);
+  }
+  .nav-button {
+    flex: 1;
+    border-radius: 0;
+    padding-inline: 6px;
+  }
+  .nav-button[aria-current="page"] {
+    background: white;
+    border-bottom-color: var(--accent);
+  }
+  .new-dialog {
+    font-size: 0.77rem;
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  .new-dialog svg {
+    width: 15px;
+    height: 15px;
+  }
+  .workspace {
+    padding-top: 10px;
+  }
+  .mobile-switch {
+    display: flex;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--paper);
+    margin-bottom: 9px;
+  }
+  .mobile-switch button {
+    flex: 1;
+    min-width: 0;
+  }
+  .mobile-switch button[aria-pressed="true"] {
+    background: var(--accent);
+    color: white;
+  }
+  .advisor-grid {
+    display: block;
+    height: auto;
+    min-height: 0;
+  }
+  .advisor-grid[data-mobile="chat"] .results,
+  .advisor-grid[data-mobile="results"] .chat {
+    display: none;
+  }
+  .chat {
+    height: calc(100dvh - 226px);
+    min-height: 500px;
+  }
+  .panel-heading {
+    margin-inline: 13px;
+    padding: 13px 0 11px;
+  }
+  .panel-heading h2 {
+    font-size: 1.28rem;
+  }
+  .chat-body {
+    padding: 11px 12px;
+    scrollbar-gutter: auto;
+  }
+  .welcome h2 {
+    font-size: 1.85rem;
+  }
+  .welcome p {
+    margin: 7px 0 14px;
+    font-size: 0.84rem;
+  }
+  .welcome-icon {
+    width: 52px;
+    height: 52px;
+    margin-bottom: 9px;
+  }
+  .welcome-icon svg {
+    width: 27px;
+    height: 27px;
+  }
+  .suggestions {
+    gap: 7px;
+  }
+  .suggestion {
+    padding: 8px 7px;
+    min-height: 65px;
+    gap: 5px;
+  }
+  .suggestion strong {
+    font-size: 0.82rem;
+  }
+  .suggestion small {
+    font-size: 0.74rem;
+  }
+  .suggestion-icon {
+    width: 23px;
+    min-height: 25px;
+    padding-right: 4px;
+  }
+  .suggestion-icon svg {
+    width: 16px;
+    height: 16px;
+  }
+  .suggestion-arrow {
+    display: none;
+  }
+  .composer {
+    padding: 0 12px 8px;
+  }
+  .composer textarea {
+    font-size: 16px;
+    padding-inline: 6px;
+  }
+  .composer-hint {
+    min-height: 17px;
+    font-size: 0.67rem;
+  }
+  .composer-hint .button {
+    font-size: 0.7rem;
+  }
+  .send {
+    padding-inline: 9px;
+  }
+  .send span {
+    font-size: 0.8rem;
+  }
+  .results-content,
+  .empty-results,
+  .catalog-content {
+    overflow: visible;
+    padding: 12px;
+  }
+  .compact,
+  .details summary,
+  .source-link {
+    min-height: 44px;
+  }
+  .product-card > .mini-specs > div:nth-child(n + 2) {
+    display: none;
+  }
+  .composer-hint .button {
+    min-height: 44px;
+  }
+  .message {
+    max-width: 98%;
+  }
+  .bubble {
+    font-size: 0.88rem;
+  }
+  .catalog-results {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .catalog-search > div {
+    flex-wrap: wrap;
+  }
+  .catalog-search input {
+    font-size: 16px;
+    min-width: 155px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}

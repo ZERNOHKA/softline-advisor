@@ -91,7 +91,7 @@ export function safeLink(raw: string | null | undefined) {
     return null;
   }
 }
-export function money(minor: number, currency: string) {
+export function formatMoney(minor: number, currency: string) {
   const code = currency === "RUR" ? "RUB" : currency;
   try {
     return new Intl.NumberFormat("ru-RU", {
@@ -123,7 +123,7 @@ export function presentValue(value: unknown, key?: string, currency?: string) {
   if (typeof value === "boolean") return value ? "Да" : "Нет";
   if (typeof value === "number")
     return key === "budgetMinor" && currency
-      ? money(value, currency)
+      ? formatMoney(value, currency)
       : String(key === "budgetMinor" ? value / 100 : value);
   if (typeof value === "string")
     return (Object.hasOwn(values, value) ? values[value] : undefined) ?? value;
@@ -146,4 +146,19 @@ export function presentValue(value: unknown, key?: string, currency?: string) {
 export function evidenceValue(e: Evidence) {
   if (e.status !== "CONFIRMED" || e.rawValue == null) return "Не указано";
   return presentValue(e.rawValue) + (e.unit ? " " + e.unit : "");
+}
+
+export function offerCount(count: number) {
+  const remainder = count % 100;
+  return (
+    count +
+    " " +
+    (remainder >= 11 && remainder <= 14
+      ? "предложений"
+      : count % 10 === 1
+        ? "предложение"
+        : count % 10 >= 2 && count % 10 <= 4
+          ? "предложения"
+          : "предложений")
+  );
 }
