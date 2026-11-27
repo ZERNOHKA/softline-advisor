@@ -36,6 +36,7 @@ type Content = {
   costStatus?: string | undefined;
   helpful?: boolean;
   readOnly?: boolean;
+  focusedOfferId?: string;
   compatibility?: { offerId: string; os: string; confirmed: boolean };
   reference?: {
     text: string;
@@ -218,9 +219,15 @@ export function compose(state: State, content: Content): Response {
         ),
     ) &&
     !agreementBlocked(state);
+  const missingNeeds = (content.needs ?? [])
+    .filter((need) => !need.candidateIds.length)
+    .map(
+      (need) =>
+        `${need.purpose} — подходящие предложения в проверенной выдаче не найдены.`,
+    );
   return {
     text:
-      (content.reference?.text ?? answer) +
+      [content.reference?.text ?? answer, ...missingNeeds].join("\n") +
       (content.confirmed?.length
         ? "\n\n" + content.confirmed.map((h) => h.text).join("\n\n")
         : ""),
@@ -249,6 +256,9 @@ export function compose(state: State, content: Content): Response {
     quoteReady: !!(content.quote ?? state.quote),
     proposal: state.proposal,
     appliedQuery: content.appliedQuery ?? null,
+    ...(content.focusedOfferId
+      ? { focusedOfferId: content.focusedOfferId }
+      : {}),
     ...(content.knowledge
       ? {
           knowledge: {

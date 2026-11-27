@@ -40,6 +40,8 @@ export function answerOfferReference(
         products,
         evaluations,
         comparison: state.last?.comparison ?? null,
+        readOnly: true,
+        focusedOfferId: card.id,
         reference: {
           text: `Вариант ${reference.position + 1} — ${card.name}, ID ${card.id}.`,
           solved: "offer_reference",
@@ -115,8 +117,9 @@ export function answerCompatibility(
 ): Response {
   phase("RETRIEVE");
   const prior = state.last?.products.filter((p) => allowedIds.has(p.id)) ?? [];
-  const card =
-    prior.length === 1 ? tools.run("get_product", { id: prior[0]!.id }) : null;
+  const focused = prior.find((p) => p.id === state.last?.focusedOfferId);
+  const target = focused ?? (prior.length === 1 ? prior[0] : undefined);
+  const card = target ? tools.run("get_product", { id: target.id }) : null;
   if (!card) {
     phase("CLARIFY");
     return compose(

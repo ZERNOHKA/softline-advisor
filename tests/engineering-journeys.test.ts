@@ -145,9 +145,20 @@ test("engineering joins mail and files when the plan omits needs", async () => {
     process.env.CATALOG_DB ?? "data/processed/catalog.sqlite",
   );
   const sessions = new Sessions(":memory:");
-  const provider = new TestProvider(() => ({
+  const provider = new TestProvider((text) => ({
     primary: "PRODUCT_RECOMMENDATION",
-    set: { purpose: "защита почты и файлов", employees: 50 },
+    set: text.includes("российский")
+      ? { alternative: true, russianRegistry: true }
+      : {
+          purpose: "защита почты и файлов",
+          employees: 50,
+          ...(text.includes("Exchange")
+            ? {
+                infrastructure:
+                  "Microsoft Exchange и отдельный файловый сервер",
+              }
+            : {}),
+        },
   }));
   const agent = new Agent(
     db,
@@ -164,14 +175,169 @@ test("engineering joins mail and files when the plan omits needs", async () => {
     const second = await agent.send(id, token, {
       text: "Почта на Exchange, файлы на отдельном сервере. Какие есть варианты?",
     });
-    for (const { reply, state } of [first, second]) {
+
+    const third = await agent.send(id, token, {
+      text: "Есть ли российский аналог для обеих задач?",
+    });
+    for (const { reply, state } of [first, second, third]) {
       assert.equal(state.fields.employees?.value, 50);
+      assert.equal(state.fields.units, undefined);
+      assert.equal(state.fields.users, undefined);
+      assert.equal(state.fields.devices, undefined);
+      assert.equal(state.fields.servers, undefined);
       assert.equal(reply.needs?.length, 2);
       assert.match(reply.needs?.[0]?.purpose ?? "", /почт/iu);
       assert.match(reply.needs?.[1]?.purpose ?? "", /файлов/iu);
+      const [mail, file] = reply.needs!;
+      for (const [need, area, title] of [
+        [
+          mail!,
+          "mail",
+          /Microsoft Office 365|почтовых серверов|SPAMfighter Exchange/iu,
+        ],
+        [file!, "file", /файловых серверов|file server/iu],
+      ] as const) {
+        assert.ok(need.candidateIds.length > 0, area);
+        assert.ok(need.checked.length > 0, area);
+        for (const candidate of need.checked) {
+          assert.equal(candidate.subject?.area, area);
+          assert.equal(candidate.subject?.status, "RELEVANT");
+          assert.match(candidate.product.name, title);
+        }
+        for (const candidateId of need.candidateIds)
+          assert.ok(
+            need.checked.some(
+              ({ product, status }) =>
+                product.id === candidateId && status !== "MISMATCH",
+            ),
+          );
+        const displayed = reply.products.find(({ id }) =>
+          need.candidateIds.includes(id),
+        );
+        assert.ok(displayed?.sourceUrl && displayed.sourceDate);
+        assert.ok(
+          reply.sources.some(
+            (source) =>
+              source.offerId === displayed.id && source.status === "CONFIRMED",
+          ),
+        );
+      }
+      assert.equal(reply.resolution?.solved.includes("catalog_fit"), false);
+      assert.ok(reply.resolution?.open.includes("bundle_compatibility"));
+      assert.notEqual(reply.resolution?.status, "FULL");
+      assert.equal(reply.proposal, null);
       assert.equal(reply.quoteReady, false);
     }
-    assert.equal(provider.calls, 2);
+    assert.ok(
+      second.reply.needs?.[0]?.checked.every((candidate) =>
+        /\bExchange\b/iu.test(candidate.product.name),
+      ),
+    );
+    for (const candidate of third.reply.evaluations) {
+      assert.equal(
+        candidate.checks.find((check) => check.key === "russianRegistry")
+          ?.status,
+        "UNKNOWN",
+      );
+      assert.ok(
+        candidate.checks
+          .filter(
+            (check) =>
+              check.key === "infrastructure" || check.key === "licensing",
+          )
+          .every((check) => check.status !== "MATCH"),
+      );
+    }
+    assert.equal(provider.calls, 3);
+  } finally {
+    sessions.close();
+    db.close();
+  }
+});
+
+test("engineering identifies the unmet part of a two-need request", async () => {
+  const db = openCatalog(
+    process.env.CATALOG_DB ?? "data/processed/catalog.sqlite",
+  );
+  const sessions = new Sessions(":memory:");
+  const provider = new TestProvider(() => ({
+    primary: "PRODUCT_RECOMMENDATION",
+    set: {
+      purpose: "защита почты и файлов",
+      employees: 50,
+      vendor: "SPAMfighter",
+    },
+  }));
+  const agent = new Agent(db, sessions, provider);
+  const { id, token } = sessions.create();
+  try {
+    const { reply } = await agent.send(id, token, {
+      text: "Нужна защита почты и файлов для 50 сотрудников. Рассматриваем только SPAMfighter.",
+    });
+    assert.equal(reply.needs?.length, 2);
+    const [mail, file] = reply.needs!;
+    assert.ok(mail?.candidateIds.length);
+    assert.ok(
+      mail.checked.every(
+        (candidate) =>
+          candidate.subject?.area === "mail" &&
+          candidate.subject.status === "RELEVANT",
+      ),
+    );
+    assert.deepEqual(file?.candidateIds, []);
+    assert.deepEqual(file?.checked, []);
+    assert.match(
+      reply.text,
+      /защита файлового сервера[^.!?]*подходящие предложения в проверенной выдаче не найдены/iu,
+    );
+    assert.ok(reply.resolution?.open.includes("bundle_compatibility"));
+    assert.notEqual(reply.resolution?.status, "FULL");
+    assert.equal(reply.resolution?.solved.includes("catalog_fit"), false);
+    assert.equal(reply.proposal, null);
+    assert.equal(reply.quoteReady, false);
+  } finally {
+    sessions.close();
+    db.close();
+  }
+});
+
+test("engineering keeps the second offer for a read-only Linux follow-up", async () => {
+  const db = openCatalog(
+    process.env.CATALOG_DB ?? "data/processed/catalog.sqlite",
+  );
+  const sessions = new Sessions(":memory:");
+  const agent = new Agent(db, sessions, null);
+  const { id, token } = sessions.create();
+  try {
+    const listed = await agent.send(id, token, {
+      text: "Найдите по артикулу L16-02SWS701.",
+    });
+    assert.deepEqual(
+      listed.reply.products.map((product) => product.id),
+      ["413898", "418864"],
+    );
+    const focused = await agent.send(id, token, { text: "второй вариант" });
+    assert.match(focused.reply.text, /418864/u);
+    const result = await agent.send(id, token, {
+      text: "а он поддерживает Linux?",
+    });
+    assert.deepEqual(
+      result.reply.products.map((product) => product.id),
+      ["418864"],
+    );
+    assert.match(result.reply.text, /418864.*Linux.*не подтверждена/iu);
+    assert.notEqual(
+      result.reply.evaluations[0]?.checks.find((check) => check.key === "os")
+        ?.status,
+      "MATCH",
+    );
+    for (const { state, reply } of [focused, result]) {
+      assert.equal(state.proposal, null);
+      assert.equal(reply.proposal, null);
+      assert.equal(reply.quoteReady, false);
+      assert.equal(reply.nextActions.includes("select"), false);
+      assert.equal(reply.nextActions.includes("confirm"), false);
+    }
   } finally {
     sessions.close();
     db.close();

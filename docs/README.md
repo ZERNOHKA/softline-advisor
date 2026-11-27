@@ -17,6 +17,7 @@
 
 ## Проверки
 
+- [Финальная предметная проверка Softline](FINAL_SUBJECT_CHECK.md)
 - [Инженерная ревизия STAGE 07.1](ENGINEERING_QUALITY_REPORT.md)
 - [Релиз и живой двухходовый прогон STAGE 07](STAGE_07_REPORT.md)
 - [Матрица требований](REQUIREMENTS_MATRIX.md) и [состояние готовности после STAGE 06](FINAL_READINESS.md)

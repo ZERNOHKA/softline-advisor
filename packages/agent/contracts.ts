@@ -283,6 +283,7 @@ export type Handoff = {
 };
 export type Response = {
   mode?: "LOCAL_CATALOG";
+  focusedOfferId?: string;
   knowledge?: KnowledgeResult & {
     confirmed: KnowledgeHit[];
     conflicts?: string[];
