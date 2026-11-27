@@ -13,7 +13,7 @@ import { decideInWorker } from "./worker-client.js";
 import { AgentError, redact, type Provider } from "./provider.js";
 import type { Sessions } from "./store.js";
 import { accumulate, turnMetrics } from "./metrics.js";
-import { localIntent } from "./local-intent.js";
+import { compatibilityQuestion, localIntent } from "./local-intent.js";
 import { skuKey } from "../core/input.js";
 import { product } from "../core/search.js";
 import { isRenewalOffer } from "./licensing.js";
@@ -101,16 +101,25 @@ export class Agent {
           proposalId: state.proposal.id,
         };
       }
-      let extraction: Interpretation | null = action
-        ? null
-        : localIntent(text!, (sku) =>
-            Boolean(
-              this.db
-                .prepare("SELECT 1 FROM offers WHERE sku_norm=? LIMIT 1")
-                .get(skuKey(sku)),
-            ),
-          );
-      if (!action && !extraction) {
+      const compatibility =
+        text && !action ? compatibilityQuestion(text) : undefined;
+      let extraction: Interpretation | null =
+        action || compatibility
+          ? null
+          : localIntent(
+              text!,
+              (sku) =>
+                Boolean(
+                  this.db
+                    .prepare("SELECT 1 FROM offers WHERE sku_norm=? LIMIT 1")
+                    .get(skuKey(sku)),
+                ),
+              state.fields.licensing?.origin === "CLIENT" ||
+                state.pending.some(
+                  (q) => q.key === "licensing" || q.key === "renewal",
+                ),
+            );
+      if (!action && !extraction && !compatibility) {
         if (!this.provider) throw new AgentError("LLM_NOT_CONFIGURED");
         const result = await this.provider.interpret(
           text!,
@@ -131,7 +140,14 @@ export class Agent {
         });
         extraction = interpretation.parse(result.value);
       }
-      const decision = { state, events, action, extraction, text };
+      const decision = {
+        state,
+        events,
+        action,
+        extraction,
+        text,
+        compatibility,
+      };
       const result = await this.decide(
         decision,
         turnBudgetMs - (performance.now() - start),

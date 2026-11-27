@@ -19,8 +19,26 @@ const directCompare =
 const directCard =
   /^(найди(?:те)?|покажи(?:те)?|сколько стоит)\s+(?:карточк[уа]|предложение)\s+(?:с\s+)?id[: ]+(\d{1,10})[.!?]?$/iu;
 
-export function localIntent(text: string, hasSku: (value: string) => boolean) {
+export function compatibilityQuestion(text: string) {
+  return /^(?:а\s+)?(?:он|она|оно)\s+(?:поддерживает\s+|для\s+|работает\s+на\s+)(Linux|macOS|Windows(?:\s+1[01])?)[.!?]?$/iu.exec(
+    text.trim(),
+  )?.[1];
+}
+
+export function localIntent(
+  text: string,
+  hasSku: (value: string) => boolean,
+  licensingFollowUp: boolean,
+) {
   const value = text.trim().replace(/\s+/g, " ");
+  if (
+    licensingFollowUp &&
+    /^(?:нет[,]?\s+)?нужна новая лицензия[.!]?$/iu.test(value)
+  )
+    return interpretation.parse({
+      primary: "CLARIFICATION",
+      set: { licensing: "new" },
+    });
   const article = lookup.exec(value)?.[1];
   const availabilityArticle = availability.exec(value)?.[1];
   if (

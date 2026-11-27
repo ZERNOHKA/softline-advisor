@@ -155,7 +155,7 @@ const searchArgs = z.strictObject({
   currency: currency.optional(),
   availableOnly: z.boolean().default(false),
   limit,
-  licensing: z.enum(["renewal", "upgrade"]).optional(),
+  licensing: z.enum(["new", "renewal", "upgrade"]).optional(),
 });
 const dollars = (n: number) =>
   Math.floor(n / 100) + "." + String(n % 100).padStart(2, "0");
@@ -307,38 +307,42 @@ const registry = {
       }
       if (!a.q && !a.category && !a.vendor && !a.families)
         return { products: [], appliedQuery: null };
+      const licenseLabel = a.licensing
+        ? { new: "Полная версия", renewal: "Продление", upgrade: "Обновление" }[
+            a.licensing
+          ]
+        : undefined;
       const parsed = searchInput.parse({
         q: a.q,
         vendor: a.vendor,
         category: a.category,
         limit: String(a.limit),
         ...(a.availableOnly ? { available: "true" } : {}),
-        ...(a.licensing
-          ? {
-              attr:
-                "Тип лицензии=" +
-                (a.licensing === "renewal" ? "Продление" : "Обновление"),
-            }
-          : {}),
+        ...(licenseLabel ? { attr: "Тип лицензии=" + licenseLabel } : {}),
         ...(a.maxPriceMinor === undefined
           ? {}
           : { maxPrice: dollars(a.maxPriceMinor), currency: a.currency }),
       });
       const expanded = a.q && expandQuery(a.q);
       const query = expanded ? { ...parsed, q: expanded } : parsed;
+      const lookup = (input: typeof parsed, minUsers?: number) => {
+        const result = search(c.db, input, minUsers, a.families);
+        return a.licensing === "new" && !result.items.length
+          ? search(
+              c.db,
+              { ...input, attr: [["тип лицензии", "full"]] },
+              minUsers,
+              a.families,
+            )
+          : result;
+      };
       const capacity =
-        a.minUsers === undefined
-          ? null
-          : search(c.db, query, a.minUsers, a.families);
+        a.minUsers === undefined ? null : lookup(query, a.minUsers);
       const result = capacity?.items.length
         ? capacity
         : (() => {
-            const alternative = expanded
-              ? search(c.db, query, undefined, a.families)
-              : null;
-            return alternative?.items.length
-              ? alternative
-              : search(c.db, parsed, undefined, a.families);
+            const alternative = expanded ? lookup(query) : null;
+            return alternative?.items.length ? alternative : lookup(parsed);
           })();
       return {
         products: result.items.map((p) => fromRow(c.db, p, c.source)),

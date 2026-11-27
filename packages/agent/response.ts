@@ -35,11 +35,19 @@ type Content = {
   appliedQuery?: string | null | undefined;
   costStatus?: string | undefined;
   helpful?: boolean;
+  readOnly?: boolean;
+  compatibility?: { offerId: string; os: string; confirmed: boolean };
 };
 function resolution(
   state: State,
   c: Content,
 ): NonNullable<Response["resolution"]> {
+  if (c.compatibility)
+    return c.compatibility.confirmed
+      ? { status: "FULL", solved: ["catalog_compatibility"], open: [] }
+      : { status: "UNRESOLVED", solved: [], open: ["os"] };
+  if (c.readOnly)
+    return { status: "CLARIFICATION", solved: [], open: ["offer_reference"] };
   const solved = new Set<string>(),
     open = new Set<string>();
   const products = c.products ?? [];
@@ -184,7 +192,14 @@ export function compose(state: State, content: Content): Response {
             : content.confirmed?.length
               ? "Найдены подтверждённые сведения в справке."
               : "В проверенной выдаче нет подтверждённых подходящих предложений.";
+  const compatibility = content.compatibility;
+  const answer = compatibility
+    ? compatibility.confirmed
+      ? `Снимок каталога указывает совместимость предложения ${compatibility.offerId} с ${compatibility.os}.`
+      : `В снимке каталога совместимость предложения ${compatibility.offerId} с ${compatibility.os} не подтверждена.`
+    : intro;
   const canSelect =
+    !content.readOnly &&
     products.some(
       (p) =>
         p.available === true &&
@@ -193,10 +208,11 @@ export function compose(state: State, content: Content): Response {
         content.evaluations?.some(
           (e) => e.product.id === p.id && e.status === "MATCH",
         ),
-    ) && !agreementBlocked(state);
+    ) &&
+    !agreementBlocked(state);
   return {
     text:
-      intro +
+      answer +
       (content.confirmed?.length
         ? "\n\n" + content.confirmed.map((h) => h.text).join("\n\n")
         : ""),

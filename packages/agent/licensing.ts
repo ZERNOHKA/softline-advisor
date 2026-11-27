@@ -62,7 +62,8 @@ export function kindValue(raw: string) {
   if (/^(?:продление|renewal)(?: лицензии)?$/u.test(s)) return "renewal";
   if (/^(?:обновление|upgrade)$/u.test(s)) return "upgrade";
   if (/^(?:расширение|expansion)$/u.test(s)) return "expansion";
-  if (/^(?:полная версия|новая лицензия|new license)$/u.test(s)) return "new";
+  if (/^(?:полная версия|новая лицензия|full|new license)$/u.test(s))
+    return "new";
   if (/^(?:подписка|subscription)$/u.test(s)) return "subscription";
   return s;
 }

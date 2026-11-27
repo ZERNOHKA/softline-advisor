@@ -54,10 +54,11 @@ export type Decision = {
   action: z.infer<typeof action> | null;
   extraction: Interpretation | null;
   text: string | null;
+  compatibility?: string | undefined;
 };
 export function decide(
   db: DatabaseSync,
-  { state, events, action, extraction, text }: Decision,
+  { state, events, action, extraction, text, compatibility }: Decision,
   onTool?: (active: boolean) => void,
   knowledgePath?: string,
 ): Response {
@@ -170,6 +171,63 @@ export function decide(
         quote,
       });
     }
+    if (compatibility) {
+      phase("RETRIEVE");
+      const prior =
+        state.last?.products.filter((p) => allowedIds.has(p.id)) ?? [];
+      const card =
+        prior.length === 1
+          ? tools.run("get_product", { id: prior[0]!.id })
+          : null;
+      if (!card) {
+        phase("CLARIFY");
+        return compose(
+          {
+            ...state,
+            pending: [
+              {
+                key: "offer_reference",
+                text: "Какое предложение проверить? Напишите «Покажи карточку ID …» и повторите вопрос.",
+                reason:
+                  "В диалоге нет единственной карточки для этого вопроса.",
+              },
+            ],
+          },
+          {
+            products: prior,
+            evaluations: state.last?.evaluations ?? [],
+            readOnly: true,
+          },
+        );
+      }
+      const evaluation = evaluate(
+        card,
+        { os: { value: compatibility, origin: "CLIENT", turn: state.turn } },
+        false,
+      );
+      phase(
+        state.proposal?.confirmed
+          ? "QUOTE_READY"
+          : state.proposal
+            ? "AWAIT_CONFIRMATION"
+            : "ANSWER",
+      );
+      return compose(
+        { ...state, pending: [] },
+        {
+          products: [card],
+          evaluations: [evaluation],
+          readOnly: true,
+          compatibility: {
+            offerId: card.id,
+            os: compatibility,
+            confirmed: evaluation.checks.some(
+              (check) => check.key === "os" && check.status === "MATCH",
+            ),
+          },
+        },
+      );
+    }
     const extracted = extraction!;
     const requestedVendor = extracted.set.vendor;
     const vendorNames = requestedVendor
@@ -215,13 +273,24 @@ export function decide(
     }
     if (plan.primary !== "CLARIFICATION" || state.primary === "UNKNOWN")
       state.primary = plan.primary;
+    const license = effective(state.fields, "licensing");
+    const previousLicenseIntent = (intent: State["primary"]) =>
+      intent === "LICENSE_RENEWAL" || intent === "LICENSE_UPGRADE";
+    if (license === "new" && previousLicenseIntent(state.primary))
+      state.primary = effective(state.fields, "purpose")
+        ? "PRODUCT_RECOMMENDATION"
+        : "PRODUCT_LOOKUP";
     state.secondary = [
       ...new Set([
         ...plan.secondary,
         ...(plan.primary === "CLARIFICATION" ? state.secondary : []),
       ]),
     ]
-      .filter((i) => i !== state.primary)
+      .filter(
+        (i) =>
+          i !== state.primary &&
+          !(license === "new" && previousLicenseIntent(i)),
+      )
       .slice(0, 5);
     events.push({ event: "intent", intent: state.primary, fields: changed });
     const intents = [state.primary, ...state.secondary];
@@ -251,7 +320,11 @@ export function decide(
     const budget = effective(state.fields, "budgetMinor"),
       currency = catalogCurrency(effective(state.fields, "currency"));
     const recommend = intents.includes("PRODUCT_RECOMMENDATION");
-    const license = effective(state.fields, "licensing");
+    const licenseFilter =
+      license === "new" ||
+      (recommend && (license === "renewal" || license === "upgrade"))
+        ? { licensing: license }
+        : {};
     const comparable = intents.includes("PRODUCT_COMPARISON");
     const foundCategories: string[] = [];
     let appliedQuery: string | null = null;
@@ -306,9 +379,7 @@ export function decide(
         category: categoryId,
         limit: cap,
         availableOnly: recommend,
-        ...(recommend && (license === "renewal" || license === "upgrade")
-          ? { licensing: license }
-          : {}),
+        ...licenseFilter,
         ...(budget && currency && !sku
           ? { currency, maxPriceMinor: budget }
           : {}),
@@ -375,9 +446,7 @@ export function decide(
         vendor,
         minUsers: users,
         families: [...scope.groups],
-        ...(recommend && (license === "renewal" || license === "upgrade")
-          ? { licensing: license }
-          : {}),
+        ...licenseFilter,
         ...(budget && currency ? { currency, maxPriceMinor: budget } : {}),
       } as const;
       const accept = (items: Card[]) =>
@@ -459,9 +528,7 @@ export function decide(
         category: categoryId,
         limit: 12,
         availableOnly: true,
-        ...(recommend && (license === "renewal" || license === "upgrade")
-          ? { licensing: license }
-          : {}),
+        ...licenseFilter,
         ...(budget && currency ? { currency, maxPriceMinor: budget } : {}),
       });
       const excluded = new Set(original.map((p) => p.id));
