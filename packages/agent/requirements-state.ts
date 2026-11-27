@@ -1,4 +1,5 @@
 import { normalize } from "../core/input.js";
+import { inferAreas } from "./retrieval-scope.js";
 import {
   keys,
   type Fields,
@@ -7,6 +8,41 @@ import {
   type Requirements,
   type State,
 } from "./contracts.js";
+
+export function changesTopic(
+  fields: Fields,
+  result: Interpretation,
+  text: string,
+) {
+  if (
+    result.set.alternative ||
+    (result.primary !== "PRODUCT_LOOKUP" &&
+      result.primary !== "PRODUCT_RECOMMENDATION")
+  )
+    return false;
+  const stated = (key: "purpose" | "product" | "sku") =>
+    result.assumed.includes(key) || result.conflicts.includes(key)
+      ? undefined
+      : result.set[key];
+  if (!stated("purpose") && !stated("product") && !stated("sku")) return false;
+  if (
+    /^(?:теперь )?(?:это )?(?:другая|новая|отдельная) задача(?: |$)/u.test(
+      normalize(text),
+    )
+  )
+    return true;
+  const previous = inferAreas(
+    effective(fields, "purpose") ?? "",
+    effective(fields, "product") ?? "",
+    "",
+  );
+  const next = inferAreas(stated("purpose") ?? "", stated("product") ?? "", "");
+  return (
+    previous.length > 0 &&
+    next.length > 0 &&
+    !next.some((area) => previous.includes(area))
+  );
+}
 
 export function effective<K extends Key>(
   fields: Fields,

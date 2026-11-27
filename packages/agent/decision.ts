@@ -11,10 +11,14 @@ import type {
 } from "./contracts.js";
 import type { z } from "zod";
 import { catalogCurrency, evaluate } from "./policy.js";
-import { effective, merge } from "./requirements-state.js";
+import { changesTopic, effective, merge } from "./requirements-state.js";
 import { questions } from "./questions.js";
 import { decideAgreement } from "./agreement.js";
-import { answerCompatibility } from "./offer-questions.js";
+import {
+  answerCompatibility,
+  answerOfferReference,
+} from "./offer-questions.js";
+import type { OfferReference } from "./local-intent.js";
 import { compose } from "./response.js";
 import { activeSource, ToolRunner } from "./tools.js";
 import {
@@ -50,10 +54,19 @@ export type Decision = {
   extraction: Interpretation | null;
   text: string | null;
   compatibility?: string | undefined;
+  reference?: OfferReference | undefined;
 };
 export function decide(
   db: DatabaseSync,
-  { state, events, action, extraction, text, compatibility }: Decision,
+  {
+    state,
+    events,
+    action,
+    extraction,
+    text,
+    compatibility,
+    reference,
+  }: Decision,
   onTool?: (active: boolean) => void,
   knowledgePath?: string,
 ): Response {
@@ -92,6 +105,8 @@ export function decide(
     if (action) return decideAgreement(action, context, tools, phase);
     if (compatibility)
       return answerCompatibility(compatibility, context, tools, phase);
+    if (reference)
+      return answerOfferReference(reference, context, tools, phase);
     const extracted = extraction!;
     const requestedVendor = extracted.set.vendor;
     const vendorNames = requestedVendor
@@ -113,6 +128,12 @@ export function decide(
         ? { ...extracted, set: { ...extracted.set, vendor: listing } }
         : extracted;
     const before = state.fields;
+    const topicChanged = changesTopic(before, plan, text ?? "");
+    if (topicChanged) {
+      state.fields = {};
+      state.pending = [];
+      state.asked = [];
+    }
     state.fields = merge(state, plan);
     const changed = Object.keys({ ...before, ...state.fields }).filter(
       (key) => {
@@ -123,7 +144,7 @@ export function decide(
         );
       },
     );
-    if (changed.length) {
+    if (changed.length || topicChanged) {
       state.proposal = null;
       state.quote = null;
       state.handoff = null;

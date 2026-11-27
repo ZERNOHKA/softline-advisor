@@ -1,4 +1,5 @@
 import { interpretation } from "./contracts.js";
+import { normalize } from "../core/input.js";
 
 const sku =
   "(?=[A-Z0-9_-]{4,40}\\b)(?=[A-Z0-9_-]*\\d)[A-Z0-9](?:[A-Z0-9_-]*[A-Z0-9])";
@@ -23,6 +24,48 @@ export function compatibilityQuestion(text: string) {
   return /^(?:а\s+)?(?:он|она|оно)\s+(?:поддерживает\s+|для\s+|работает\s+на\s+)(Linux|macOS|Windows(?:\s+1[01])?)[.!?]?$/iu.exec(
     text.trim(),
   )?.[1];
+}
+
+const ordinalPatterns = [
+  /^перв(?:ый|ая|ое|ого|ой)$/u,
+  /^втор(?:ой|ая|ое|ого|ую)$/u,
+  /^трет(?:ий|ья|ье|ьего|ьей)$/u,
+  /^четверт(?:ый|ая|ое|ого|ой)$/u,
+  /^пят(?:ый|ая|ое|ого|ой)$/u,
+];
+
+function ordinal(word: string) {
+  const numeric = /^(\d{1,2})(?:-?(?:й|я|е|го))?$/u.exec(word);
+  return numeric
+    ? Number(numeric[1]) - 1
+    : ordinalPatterns.findIndex((pattern) => pattern.test(word));
+}
+
+export type OfferReference =
+  | { kind: "offer"; position: number }
+  | { kind: "price"; positions: [number, number] };
+
+export function offerReference(text: string): OfferReference | undefined {
+  const normalized = normalize(text);
+  const single =
+    /^(?:а )?(\S+)(?: (?:й|я|е))? (?:вариант|предложение|карточку)$/u.exec(
+      normalized,
+    );
+  if (single) {
+    const position = ordinal(single[1]!);
+    return position >= 0 ? { kind: "offer", position } : undefined;
+  }
+  if (
+    !/^(?:почему|поясни(?:те)?|чем|сравни(?:те)?) /u.test(normalized) ||
+    !/(?:цен[аеуы]|дешев|дорож)/u.test(normalized)
+  )
+    return undefined;
+  const positions = normalized
+    .split(" ")
+    .map(ordinal)
+    .filter((index) => index >= 0);
+  if (positions.length === 2 && positions[0] !== positions[1])
+    return { kind: "price", positions: [positions[0]!, positions[1]!] };
 }
 
 export function localIntent(

@@ -1,5 +1,6 @@
 import { ArrowUpRight, ChevronDown, FileSearch, Info } from "lucide-react";
 import type { Response, State } from "../../../packages/agent/contracts.js";
+import { groupOffers } from "../../../packages/agent/offer-groups.js";
 import type { SessionKey } from "./api";
 import { labelFor, offerCount } from "./presentation";
 import { ProductCard } from "./ProductCard";
@@ -8,6 +9,12 @@ import { ComparisonTable } from "./ComparisonTable";
 import { Purchase } from "./Purchase";
 import { HandoffPanel } from "./HandoffPanel";
 import { SourceLink } from "./SourceLink";
+
+const offerGroupTitles = {
+  all: "",
+  confirmed: "Подтверждённые по требованиям",
+  review: "Требуют проверки",
+};
 
 export function Results({
   state,
@@ -37,22 +44,7 @@ export function Results({
   const evaluation = new Map(
     reply?.evaluations.map((item) => [item.product.id, item]),
   );
-  const offerGroups = products.some((item) => evaluation.get(item.id)?.subject)
-    ? [
-        {
-          title: "Подтверждённые по требованиям",
-          items: products.filter(
-            (item) => evaluation.get(item.id)?.status === "MATCH",
-          ),
-        },
-        {
-          title: "Требуют проверки",
-          items: products.filter(
-            (item) => evaluation.get(item.id)?.status !== "MATCH",
-          ),
-        },
-      ].filter((group) => group.items.length)
-    : [{ title: "", items: products }];
+  const offerGroups = groupOffers(products, evaluation);
   const topics = reply?.knowledge?.confirmed ?? [];
   const open = [
     ...new Set((reply?.resolution?.open ?? []).map(labelFor).filter(Boolean)),
@@ -128,8 +120,10 @@ export function Results({
                 </div>
               )}
               {offerGroups.map((group) => (
-                <div className="offers" key={group.title}>
-                  {group.title && <h3>{group.title}</h3>}
+                <div className="offers" key={group.kind}>
+                  {offerGroupTitles[group.kind] && (
+                    <h3>{offerGroupTitles[group.kind]}</h3>
+                  )}
                   {group.items.map((product) => (
                     <ProductCard
                       key={product.id}

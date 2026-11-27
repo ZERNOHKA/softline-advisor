@@ -37,6 +37,10 @@ type Content = {
   helpful?: boolean;
   readOnly?: boolean;
   compatibility?: { offerId: string; os: string; confirmed: boolean };
+  reference?: {
+    text: string;
+    solved: "catalog_comparison" | "offer_reference" | null;
+  };
 };
 function resolution(
   state: State,
@@ -46,6 +50,10 @@ function resolution(
     return c.compatibility.confirmed
       ? { status: "FULL", solved: ["catalog_compatibility"], open: [] }
       : { status: "UNRESOLVED", solved: [], open: ["os"] };
+  if (c.reference)
+    return c.reference.solved
+      ? { status: "FULL", solved: [c.reference.solved], open: [] }
+      : { status: "UNRESOLVED", solved: [], open: ["price_confirmation"] };
   if (c.readOnly)
     return { status: "CLARIFICATION", solved: [], open: ["offer_reference"] };
   const solved = new Set<string>(),
@@ -212,7 +220,7 @@ export function compose(state: State, content: Content): Response {
     !agreementBlocked(state);
   return {
     text:
-      answer +
+      (content.reference?.text ?? answer) +
       (content.confirmed?.length
         ? "\n\n" + content.confirmed.map((h) => h.text).join("\n\n")
         : ""),

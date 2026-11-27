@@ -68,6 +68,10 @@ const areas = Object.keys(definitions) as Area[];
 const security =
   /защит|антивирус|вирус|кибербезопас|anti virus|antivirus|security/u;
 const mailObject = /почт|(?<!intelligence )\bexchange\b|mailbox/u;
+const fileObject =
+  /файлов.{0,13}сервер|file server|файл(?:ы|ов) на (?:\p{L}+ ){0,3}сервер/u;
+const mailAndFiles =
+  /почт\p{L}* (?:и|а также) (?:общ\p{L}* )?файл(?:ы|ов)(?: |$)/u;
 const endpointObject =
   /рабоч.{0,8}станц|офисн.{0,12}компьютер|компьютер|ноутбук|endpoint|(?:^| )пк(?: |$)/u;
 const accessory =
@@ -80,7 +84,7 @@ export function inferAreas(task: string, named: string, raw: string): Area[] {
   if (security.test(text) || /\bexchange\b/u.test(text)) {
     const result: Area[] = [];
     if (mailObject.test(text)) result.push("mail");
-    if (/файлов.{0,13}сервер|file server/u.test(text)) result.push("file");
+    if (fileObject.test(text) || mailAndFiles.test(text)) result.push("file");
     if (/систем.{0,10}хранен|хранилищ|storage/u.test(text))
       result.push("storage");
     if (

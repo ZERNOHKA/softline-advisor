@@ -13,7 +13,11 @@ import { decideInWorker } from "./worker-client.js";
 import { AgentError, redact, type Provider } from "./provider.js";
 import type { Sessions } from "./store.js";
 import { accumulate, turnMetrics } from "./metrics.js";
-import { compatibilityQuestion, localIntent } from "./local-intent.js";
+import {
+  compatibilityQuestion,
+  localIntent,
+  offerReference,
+} from "./local-intent.js";
 import { skuKey } from "../core/input.js";
 import { product } from "../core/search.js";
 import { isRenewalOffer } from "./licensing.js";
@@ -103,8 +107,9 @@ export class Agent {
       }
       const compatibility =
         text && !action ? compatibilityQuestion(text) : undefined;
+      const reference = text && !action ? offerReference(text) : undefined;
       let extraction: Interpretation | null =
-        action || compatibility
+        action || compatibility || reference
           ? null
           : localIntent(
               text!,
@@ -119,7 +124,7 @@ export class Agent {
                   (q) => q.key === "licensing" || q.key === "renewal",
                 ),
             );
-      if (!action && !extraction && !compatibility) {
+      if (!action && !extraction && !compatibility && !reference) {
         if (!this.provider) throw new AgentError("LLM_NOT_CONFIGURED");
         const result = await this.provider.interpret(
           text!,
@@ -147,6 +152,7 @@ export class Agent {
         extraction,
         text,
         compatibility,
+        reference,
       };
       const result = await this.decide(
         decision,

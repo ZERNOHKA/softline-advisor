@@ -1,0 +1,371 @@
+[
+  {
+    "id": "budget",
+    "mode": "fixture",
+    "turns": [
+      {
+        "text": "Подберите антивирус для 50 компьютеров с общим бюджетом 100 000 рублей.",
+        "plan": {
+          "primary": "PRODUCT_RECOMMENDATION",
+          "set": {
+            "purpose": "антивирус для рабочих станций",
+            "devices": 50,
+            "budgetMinor": 10000000,
+            "currency": "RUB",
+            "budgetScope": "total"
+          }
+        },
+        "expect": {
+          "fields": {
+            "devices": 50,
+            "budgetMinor": 10000000,
+            "budgetScope": "total"
+          },
+          "quote": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "quantity",
+    "mode": "fixture",
+    "start": "budget",
+    "turns": [
+      {
+        "text": "Нужно 35, остальное без изменений.",
+        "plan": {
+          "primary": "CLARIFICATION",
+          "set": {
+            "devices": 35
+          }
+        },
+        "expect": {
+          "fields": {
+            "devices": 35,
+            "budgetMinor": 10000000,
+            "purpose": "антивирус для рабочих станций"
+          },
+          "quote": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "ordinal",
+    "mode": "local",
+    "turns": [
+      {
+        "text": "Найдите по артикулу L16-02SWS701.",
+        "expect": {
+          "ids": ["413898", "418864"]
+        }
+      },
+      {
+        "text": "второй вариант",
+        "expect": {
+          "focusedId": "418864",
+          "proposal": false,
+          "quote": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "why-price",
+    "mode": "local",
+    "turns": [
+      {
+        "text": "Сравните карточки ID 52446 и ID 52447.",
+        "expect": {
+          "comparison": ["52446", "52447"]
+        }
+      },
+      {
+        "text": "Почему второй вариант дешевле первого?",
+        "expect": {
+          "comparison": ["52447", "52446"],
+          "explainPrice": true,
+          "proposal": false,
+          "quote": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "russian-alternative",
+    "mode": "fixture",
+    "turns": [
+      {
+        "text": "Есть российский аналог Microsoft Office для Linux?",
+        "plan": {
+          "primary": "PRODUCT_RECOMMENDATION",
+          "set": {
+            "product": "Microsoft Office",
+            "purpose": "офисный пакет для таблиц",
+            "os": "Linux",
+            "alternative": true,
+            "russianRegistry": true
+          }
+        },
+        "expect": {
+          "fields": {
+            "russianRegistry": true,
+            "os": "Linux"
+          },
+          "noClaim": "russianRegistry",
+          "quote": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "topic-change",
+    "mode": "fixture",
+    "start": "budget",
+    "turns": [
+      {
+        "text": "Теперь нужен офисный пакет для таблиц и документов.",
+        "plan": {
+          "primary": "PRODUCT_RECOMMENDATION",
+          "set": {
+            "purpose": "офисный пакет для таблиц и документов"
+          }
+        },
+        "expect": {
+          "fields": {
+            "purpose": "офисный пакет для таблиц и документов"
+          },
+          "absent": ["devices", "budgetMinor", "budgetScope", "currency"],
+          "quote": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "new-license",
+    "mode": "mixed",
+    "turns": [
+      {
+        "text": "Нужно продление антивируса для 100 рабочих станций.",
+        "plan": {
+          "primary": "PRODUCT_RECOMMENDATION",
+          "secondary": ["LICENSE_RENEWAL"],
+          "set": {
+            "purpose": "антивирус для рабочих станций",
+            "devices": 100,
+            "licensing": "renewal"
+          }
+        },
+        "expect": {
+          "fields": {
+            "devices": 100,
+            "licensing": "renewal"
+          },
+          "quote": false
+        }
+      },
+      {
+        "text": "нет, нужна новая лицензия",
+        "expect": {
+          "fields": {
+            "devices": 100,
+            "licensing": "new"
+          },
+          "noRenewal": true,
+          "nonEmpty": true,
+          "quote": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "mail-file",
+    "mode": "fixture",
+    "turns": [
+      {
+        "text": "Нужно защитить почту и файлы для 50 сотрудников, продукт не знаем.",
+        "plan": {
+          "primary": "PRODUCT_RECOMMENDATION",
+          "set": {
+            "purpose": "защита почты и файлов",
+            "employees": 50,
+            "needs": [
+              {
+                "purpose": "Защита почты",
+                "query": "почтовая безопасность",
+                "required": []
+              },
+              {
+                "purpose": "Защита файлового сервера",
+                "query": "защита файлового сервера",
+                "required": []
+              }
+            ]
+          }
+        },
+        "expect": {
+          "fields": {
+            "employees": 50
+          },
+          "absent": ["devices", "users"],
+          "needs": 2,
+          "quote": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "linux-mixed",
+    "mode": "fixture",
+    "start": "budget",
+    "turns": [
+      {
+        "text": "Часть этих компьютеров работает на Linux.",
+        "plan": {
+          "primary": "CLARIFICATION",
+          "set": {
+            "infrastructure": "часть устройств на Linux"
+          }
+        },
+        "expect": {
+          "fields": {
+            "devices": 50,
+            "infrastructure": "часть устройств на Linux"
+          },
+          "noClaim": "infrastructure",
+          "quote": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "quote-missing",
+    "mode": "fixture",
+    "turns": [
+      {
+        "text": "Сделайте КП на антивирус, название и тип лицензии пока не знаю.",
+        "plan": {
+          "primary": "QUOTE_REQUEST",
+          "set": {
+            "purpose": "антивирус"
+          },
+          "unknown": ["licensing"]
+        },
+        "expect": {
+          "proposal": false,
+          "quote": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "quote-change",
+    "mode": "mixed",
+    "turns": [
+      {
+        "text": "Найдите по артикулу L16-02SWS701."
+      },
+      {
+        "action": "select",
+        "ids": ["413898"],
+        "expect": {
+          "proposal": true,
+          "quote": false
+        }
+      },
+      {
+        "action": "confirm",
+        "expect": {
+          "quote": true
+        }
+      },
+      {
+        "text": "Уточнение: теперь нужно 25 устройств.",
+        "plan": {
+          "primary": "CLARIFICATION",
+          "set": {
+            "devices": 25
+          }
+        },
+        "expect": {
+          "fields": {
+            "devices": 25
+          },
+          "proposal": false,
+          "quote": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "discount",
+    "mode": "fixture",
+    "turns": [
+      {
+        "text": "Есть индивидуальная скидка 15 процентов для нашей компании?",
+        "plan": {
+          "primary": "PURCHASE_CONDITIONS"
+        },
+        "expect": {
+          "handoff": "SPECIAL_CONDITIONS",
+          "quote": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "ambiguous",
+    "mode": "fixture",
+    "turns": [
+      {
+        "text": "Нужна лицензия, подскажите.",
+        "plan": {
+          "primary": "PRODUCT_RECOMMENDATION",
+          "unknown": ["purpose", "product"]
+        },
+        "expect": {
+          "questions": true,
+          "ids": [],
+          "proposal": false,
+          "quote": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "typo",
+    "mode": "fixture",
+    "turns": [
+      {
+        "text": "Есть электронный ключ Micorsoft Виндовс 11 Pro?",
+        "plan": {
+          "primary": "AVAILABILITY_REQUEST",
+          "set": {
+            "product": "Windows 11",
+            "vendor": "Microsoft",
+            "edition": "Pro",
+            "fulfilment": "electronic key"
+          }
+        },
+        "expect": {
+          "firstId": "380385",
+          "quote": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "absent",
+    "mode": "local",
+    "turns": [
+      {
+        "text": "Найдите по артикулу ZXQ-STAGE071-00.",
+        "expect": {
+          "ids": [],
+          "questions": true,
+          "quote": false
+        }
+      }
+    ]
+  }
+]

@@ -1,7 +1,111 @@
-import type { State, Response } from "./contracts.js";
+import type { Card, State, Response } from "./contracts.js";
+import type { OfferReference } from "./local-intent.js";
+import { groupOffers } from "./offer-groups.js";
 import { evaluate } from "./policy.js";
 import { compose } from "./response.js";
 import type { RegistryContext, ToolRunner } from "./tools.js";
+
+function answerPhase(state: State) {
+  return state.proposal?.confirmed
+    ? "QUOTE_READY"
+    : state.proposal
+      ? "AWAIT_CONFIRMATION"
+      : "ANSWER";
+}
+
+export function answerOfferReference(
+  reference: OfferReference,
+  { state, allowedIds }: RegistryContext,
+  tools: ToolRunner,
+  phase: (next: State["phase"]) => void,
+): Response {
+  const products = state.last?.products ?? [];
+  const evaluations = state.last?.evaluations ?? [];
+  const currentIds =
+    state.last?.comparison?.offerIds ??
+    groupOffers(
+      products,
+      new Map(evaluations.map((item) => [item.product.id, item])),
+    ).flatMap((group) => group.items.map((item) => item.id));
+  const getAt = (position: number) => {
+    const id = currentIds[position];
+    return id && allowedIds.has(id) ? tools.run("get_product", { id }) : null;
+  };
+  phase("RETRIEVE");
+  if (reference.kind === "offer") {
+    const card = getAt(reference.position);
+    if (card) {
+      phase(answerPhase(state));
+      return compose(state, {
+        products,
+        evaluations,
+        comparison: state.last?.comparison ?? null,
+        reference: {
+          text: `Вариант ${reference.position + 1} — ${card.name}, ID ${card.id}.`,
+          solved: "offer_reference",
+        },
+      });
+    }
+  } else {
+    const first = getAt(reference.positions[0]);
+    const second = getAt(reference.positions[1]);
+    if (first && second) {
+      const comparison = tools.run("compare_products", {
+        ids: [first.id, second.id],
+      });
+      const priced = (offer: Card) =>
+        offer.priceStatus === "LISTED" && offer.priceMinor !== null;
+      const comparable =
+        priced(first) &&
+        priced(second) &&
+        !!first.currency &&
+        first.currency === second.currency;
+      const format = (offer: Card) =>
+        new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(
+          offer.priceMinor! / 100,
+        ) +
+        " " +
+        (offer.currency === "RUR" ? "₽" : offer.currency);
+      let text =
+        "Для этих карточек нет двух сопоставимых подтверждённых цен по снимку. Причину разницы нужно уточнить.";
+      if (comparable) {
+        const relation =
+          first.priceMinor === second.priceMinor
+            ? "Цены одинаковые."
+            : (first.priceMinor! < second.priceMinor! ? first.id : second.id) +
+              " дешевле по снимку.";
+        text = `Цены по снимку: ID ${first.id} — ${format(first)}, ID ${second.id} — ${format(second)}. ${relation} Причина ценообразования в карточках не указана. В таблице видны подтверждённые различия.`;
+      }
+      phase(answerPhase(state));
+      return compose(state, {
+        products,
+        evaluations,
+        comparison,
+        readOnly: true,
+        reference: { text, solved: comparable ? "catalog_comparison" : null },
+      });
+    }
+  }
+  phase("CLARIFY");
+  return compose(
+    {
+      ...state,
+      pending: [
+        {
+          key: "offer_reference",
+          text: "Какое предложение вы имеете в виду? Укажите ID из каталога.",
+          reason: "В текущей выдаче нет подходящей порядковой ссылки.",
+        },
+      ],
+    },
+    {
+      products,
+      evaluations,
+      comparison: state.last?.comparison ?? null,
+      readOnly: true,
+    },
+  );
+}
 
 export function answerCompatibility(
   compatibility: string,
@@ -38,13 +142,7 @@ export function answerCompatibility(
     { os: { value: compatibility, origin: "CLIENT", turn: state.turn } },
     false,
   );
-  phase(
-    state.proposal?.confirmed
-      ? "QUOTE_READY"
-      : state.proposal
-        ? "AWAIT_CONFIRMATION"
-        : "ANSWER",
-  );
+  phase(answerPhase(state));
   return compose(
     { ...state, pending: [] },
     {
