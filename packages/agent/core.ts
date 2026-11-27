@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import { inputText } from "./response.js";
+import { compose, inputText } from "./response.js";
 import {
   interpretation,
   type Input,
@@ -16,6 +16,7 @@ import { accumulate, turnMetrics } from "./metrics.js";
 import {
   compatibilityQuestion,
   localIntent,
+  localRecovery,
   offerReference,
 } from "./local-intent.js";
 import { skuKey } from "../core/input.js";
@@ -26,6 +27,20 @@ const localActions =
   /^выбираю (?:id[: ]+)?([a-z0-9_-]+(?:\s*,\s*[a-z0-9_-]+){0,2})[.!]?$/iu;
 const confirmText = /^подтверждаю (?:выбор|набор)[.!]?$/iu;
 const turnBudgetMs = 35000;
+const recoverable = new Set([
+  "LLM_DEADLINE",
+  "LLM_TIMEOUT",
+  "LLM_UNAVAILABLE",
+  "LLM_NETWORK",
+  "LLM_RATE_LIMIT",
+  "LLM_SCHEMA",
+  "LLM_INVALID_JSON",
+  "LLM_INVALID_RESPONSE",
+  "LLM_EMPTY_CONTENT",
+  "LLM_OUTPUT_LIMIT",
+  "LLM_UNEXPECTED_TOOL_CALL",
+  "LLM_RESPONSE_LIMIT",
+]);
 export class Agent {
   private busy = new Set<string>();
   constructor(
@@ -35,6 +50,7 @@ export class Agent {
     readonly catalogPath?: string,
     readonly knowledgePath?: string,
     readonly tariff?: import("./metrics.js").Tariff,
+    readonly publicDemo = false,
   ) {}
   private async decide(job: Decision, remainingMs: number) {
     if (remainingMs <= 0) throw new AgentError("TURN_TIMEOUT");
@@ -92,7 +108,17 @@ export class Agent {
     events.push({ event: "phase", phase: "UNDERSTAND" });
     const start = performance.now();
     const startedAt = Date.now();
+    const recordError = (err: AgentError) =>
+      events.push({
+        event: "turn_error",
+        code: err.code,
+        attempts: err.attempts,
+        elapsedMs: Math.round(performance.now() - start),
+        ...(err.timing ? { providerTiming: err.timing } : {}),
+        ...(err.schemaIssues ? { fields: err.schemaIssues } : {}),
+      });
     try {
+      let recovery = false;
       let action = "action" in input ? input.action : null;
       const text = "text" in input ? redact(input.text) : null;
       const ids = text?.match(localActions)?.[1]?.split(/\s*,\s*/);
@@ -126,24 +152,40 @@ export class Agent {
             );
       if (!action && !extraction && !compatibility && !reference) {
         if (!this.provider) throw new AgentError("LLM_NOT_CONFIGURED");
-        const result = await this.provider.interpret(
-          text!,
-          state,
-          turnBudgetMs - 2500 - (performance.now() - start),
-        );
-        events.push({
-          event: "llm",
-          attempts: result.attempts,
-          elapsedMs: Math.round(performance.now() - start),
-          ...(result.timing ? { providerTiming: result.timing } : {}),
-          ...(result.inputTokens === undefined
-            ? {}
-            : { inputTokens: result.inputTokens }),
-          ...(result.outputTokens === undefined
-            ? {}
-            : { outputTokens: result.outputTokens }),
-        });
-        extraction = interpretation.parse(result.value);
+        try {
+          const result = await this.provider.interpret(
+            text!,
+            state,
+            turnBudgetMs - 2500 - (performance.now() - start),
+          );
+          events.push({
+            event: "llm",
+            attempts: result.attempts,
+            elapsedMs: Math.round(performance.now() - start),
+            ...(result.timing ? { providerTiming: result.timing } : {}),
+            ...(result.inputTokens === undefined
+              ? {}
+              : { inputTokens: result.inputTokens }),
+            ...(result.outputTokens === undefined
+              ? {}
+              : { outputTokens: result.outputTokens }),
+          });
+          extraction = interpretation.parse(result.value);
+        } catch (error) {
+          if (
+            this.publicDemo ||
+            this.provider.mode !== "openai-compatible" ||
+            !(error instanceof AgentError) ||
+            !recoverable.has(error.code)
+          )
+            throw error;
+          recordError(error);
+          extraction = localRecovery(text!, state);
+          recovery = true;
+          // A failed interpretation cannot authorize an earlier proposal against new input.
+          state.proposal = null;
+          state.quote = null;
+        }
       }
       const decision = {
         state,
@@ -154,13 +196,42 @@ export class Agent {
         compatibility,
         reference,
       };
-      const result = await this.decide(
-        decision,
-        turnBudgetMs - (performance.now() - start),
-      );
-      if (!this.provider) {
+      let result;
+      if (recovery && extraction?.primary === "UNKNOWN") {
+        state.phase = "CLARIFY";
+        result = compose(state, { readOnly: true });
+        const pending = previous.pending[0]?.text;
+        const clarification = /бюджет|недорог|денег|тысяч/iu.test(text ?? "")
+          ? "Какой максимальный бюджет в рублях и на сколько устройств или пользователей?"
+          : "Уточните название товара, артикул или одну основную задачу. Для сложного подбора можно подготовить локальную запись для специалиста.";
+        result.text = pending ?? clarification;
+      } else {
+        result = await this.decide(
+          decision,
+          turnBudgetMs - (performance.now() - start),
+        );
+      }
+      if (recovery) {
+        state.pending = [
+          ...state.pending.filter(
+            (question) => question.key !== "recovery_review",
+          ),
+          {
+            key: "recovery_review",
+            text: "Для согласования специалист должен подтвердить требования.",
+            reason: "MODEL_INTERPRETATION_UNAVAILABLE",
+          },
+        ];
+        result.nextActions = result.nextActions.filter(
+          (action) => action !== "select" && action !== "confirm",
+        );
+      }
+      if (recovery || !this.provider) {
         result.mode = "LOCAL_CATALOG";
-        result.text = "Доступен ограниченный режим каталога. " + result.text;
+        result.text = recovery
+          ? "Модель сейчас не смогла обработать запрос. Доступна ограниченная помощь по каталогу. " +
+            result.text
+          : "Доступен ограниченный режим каталога. " + result.text;
       }
       result.metrics = turnMetrics(
         events,
@@ -200,13 +271,7 @@ export class Agent {
       const err =
         e instanceof AgentError ? e : new AgentError("AGENT_ERROR", 502);
       if (err.code !== "SESSION_CHANGED") {
-        events.push({
-          event: "turn_error",
-          code: err.code,
-          attempts: err.attempts,
-          elapsedMs: Math.round(performance.now() - start),
-          ...(err.timing ? { providerTiming: err.timing } : {}),
-        });
+        recordError(err);
         const metrics = turnMetrics(
           events,
           Math.round(performance.now() - start),

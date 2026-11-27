@@ -32,6 +32,8 @@ export function agreementBlocked(state: State) {
         "units",
         "currency",
         "budgetScope",
+        "free_offer",
+        "recovery_review",
       ].includes(q.key),
     )
   );

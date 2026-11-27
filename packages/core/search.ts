@@ -174,6 +174,35 @@ function find(
       "b.tier,CASE WHEN instr(' '||o.name_norm||' ',?)>0 THEN 0 ELSE 1 END,b.score,o.id";
     sortParams.push(" " + normalized + " ");
     tier = ",b.tier AS rankTier";
+    const officeTopic = /^(?:microsoft )?(word|ворд|excel|эксель)$/u.exec(
+      normalized,
+    );
+    const officePackage =
+      /^офисн\p{L}* (?:пакет\p{L}*|программ\p{L}*)$|^пакет офисн\p{L}* программ$/u.test(
+        normalized,
+      );
+    if (officePackage || officeTopic) {
+      // The catalogue group identifies applications and suites, independently of mentions in courses.
+      const family = officePackage
+        ? "(g.name_norm LIKE 'microsoft office %' OR g.name_norm LIKE 'microsoft 365 %' OR g.name_norm LIKE '%р7 офис%' OR g.name_norm LIKE '%мойофис%' OR g.name_norm LIKE '%officesuite%' OR g.name_norm LIKE '%mobioffice%') AND g.name_norm NOT LIKE '% word %' AND g.name_norm NOT LIKE '% excel %' AND g.name_norm NOT LIKE '%access %' AND g.name_norm NOT LIKE '%publisher %' AND g.name_norm NOT LIKE '%powerpoint %'"
+        : "(' '||g.name_norm||' ') LIKE ?";
+      cte =
+        "WITH hits(seq,tier) AS (" +
+        "SELECT seq,1 FROM offers WHERE sku_norm=? UNION ALL SELECT o.seq,3 FROM offers o " +
+        "JOIN categories c ON c.id=o.category_id JOIN categories p ON p.id=c.parent_id JOIN categories g ON g.id=o.group_id " +
+        "WHERE p.name_norm='офисные программы' AND " +
+        family +
+        " AND g.name_norm NOT LIKE '%security%' AND g.name_norm NOT LIKE '%audit and control%' AND g.name_norm NOT LIKE '%repair%'), " +
+        "best AS (SELECT seq,min(tier) AS tier FROM hits GROUP BY seq) ";
+      bind.splice(1);
+      if (officeTopic)
+        bind.push(
+          /^(?:word|ворд)$/u.test(officeTopic[1]!) ? "% word %" : "% excel %",
+        );
+      order =
+        "b.tier,CASE WHEN o.available=1 THEN 0 ELSE 1 END,o.group_id,o.id";
+      sortParams.length = 0;
+    }
   }
   const sql =
     cte +

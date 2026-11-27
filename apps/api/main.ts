@@ -66,6 +66,7 @@ try {
     catalogPath,
     knowledgePath,
     readTariff(process.env),
+    demo,
   );
   const diagnostics =
     process.env.AGENT_TRACE_ENABLED === "true" &&

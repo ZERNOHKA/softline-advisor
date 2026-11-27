@@ -1,3 +1,4 @@
+import { requiresFreeProduct } from "./local-intent.js";
 import type { DatabaseSync } from "node:sqlite";
 import { snapshot } from "../database/connection.js";
 import type {
@@ -107,7 +108,50 @@ export function decide(
       return answerCompatibility(compatibility, context, tools, phase);
     if (reference)
       return answerOfferReference(reference, context, tools, phase);
-    const extracted = extraction!;
+    let extracted = extraction!;
+    const rawAreas = inferAreas(
+      extracted.set.purpose ?? effective(state.fields, "purpose") ?? "",
+      "",
+      text ?? "",
+    );
+    const rawProduct = normalize(extracted.set.product ?? "");
+    if (
+      rawAreas.length &&
+      !rawAreas.includes("os") &&
+      /^(?:windows|win) (?:10|11)$|^(?:linux|macos)$/u.test(rawProduct)
+    ) {
+      const { product: platform, ...set } = extracted.set;
+      extracted = {
+        ...extracted,
+        set: { ...set, os: set.os ?? platform! },
+        clear: [
+          ...new Set([...extracted.clear, "product" as const, "sku" as const]),
+        ],
+      };
+    }
+    const needsFree =
+      text !== null &&
+      requiresFreeProduct(text) &&
+      [extracted.primary, ...extracted.secondary, state.primary].some(
+        (intent) =>
+          intent === "PRODUCT_RECOMMENDATION" ||
+          intent === "PRODUCT_LOOKUP" ||
+          intent === "PRICE_REQUEST",
+      );
+    if (needsFree) {
+      extracted = {
+        ...extracted,
+        set: {
+          ...extracted.set,
+          budgetMinor: 0,
+          currency: "RUB",
+          budgetScope: "total",
+        },
+        assumed: extracted.assumed.filter(
+          (key) => !["budgetMinor", "currency", "budgetScope"].includes(key),
+        ),
+      };
+    }
     const requestedVendor = extracted.set.vendor;
     const vendorNames = requestedVendor
       ? db
@@ -226,6 +270,21 @@ export function decide(
       );
     const extractedNeeds = effective(state.fields, "needs");
     const areas = inferAreas(purpose ?? "", product ?? "", rawText);
+    if (
+      budget === 0 &&
+      intents.some((intent) => retrievalIntents.includes(intent))
+    ) {
+      state.found = [];
+      state.pending = [
+        {
+          key: "free_offer",
+          text: "В каталоге не нашлось варианта с подтверждённой бесплатной лицензией. Бесплатный вариант обязателен или можно рассмотреть платный с указанным пределом бюджета?",
+          reason: "FREE_PRICE_NOT_CONFIRMED",
+        },
+      ];
+      phase("CLARIFY");
+      return compose(state, {});
+    }
     const version = effective(state.fields, "version");
     const edition = effective(state.fields, "edition");
     const namedWindowsEdition =
@@ -247,6 +306,16 @@ export function decide(
           }))
         : undefined);
     const alternativeMode = effective(state.fields, "alternative");
+    const domesticOffice =
+      effective(state.fields, "russianRegistry") &&
+      (areas.includes("office") ||
+        requestedNeeds?.some((need) =>
+          inferAreas(need.purpose, need.query, "").includes("office"),
+        ))
+        ? db
+            .prepare("SELECT id FROM categories WHERE name_norm=? LIMIT 1")
+            .get(normalize("Российское офисное ПО (Импортозамещение)"))?.id
+        : undefined;
     const needs: NonNullable<Response["needs"]> = [];
     let alternative: Response["alternative"] = null;
     const subjects = new Map<string, Subject>();
@@ -331,6 +400,9 @@ export function decide(
         vendor,
         minUsers: users,
         families: [...scope.groups],
+        ...(area === "office" && typeof domesticOffice === "string"
+          ? { category: domesticOffice }
+          : {}),
         ...licenseFilter,
         ...(budget && currency ? { currency, maxPriceMinor: budget } : {}),
       } as const;
@@ -348,7 +420,12 @@ export function decide(
       const result = tools.run("search_products", { ...filters, q });
       let accepted = accept(result.products);
       if (q && !accepted.length && allowFallback)
-        accepted = accept(tools.run("search_products", filters).products);
+        accepted = accept(
+          tools.run(
+            "search_products",
+            area === "office" ? { ...filters, q: "офисный пакет" } : filters,
+          ).products,
+        );
       else if (q && accepted.length) appliedQuery = result.appliedQuery;
       return accepted;
     };
@@ -407,10 +484,17 @@ export function decide(
         original.every((p) => p.categoryId === original[0]?.categoryId)
           ? original[0]
           : undefined);
-      const categoryId = category ?? reference?.categoryId ?? undefined;
+      const officeCategory =
+        typeof domesticOffice === "string" ? domesticOffice : undefined;
+      const categoryId =
+        officeCategory ?? category ?? reference?.categoryId ?? undefined;
+      const officeScope = officeCategory
+        ? retrievalScope(db, "office")
+        : undefined;
       const result = tools.run("search_products", {
         q: purpose,
         category: categoryId,
+        ...(officeScope ? { families: [...officeScope.groups] } : {}),
         limit: 12,
         availableOnly: true,
         ...licenseFilter,
@@ -420,7 +504,10 @@ export function decide(
       result.products
         .filter(
           (p) =>
-            !excluded.has(p.id) && (!reference?.sku || p.sku !== reference.sku),
+            !excluded.has(p.id) &&
+            (!reference?.sku || p.sku !== reference.sku) &&
+            (!officeScope ||
+              classifySubject(db, officeScope, p).status === "RELEVANT"),
         )
         .forEach(add);
       alternative = { anchorId: reference?.id ?? null, candidateIds: [] };
@@ -745,6 +832,7 @@ export function decide(
       needs,
       alternative,
       specialConditions: independentQuestions,
+      domesticOfficeUnavailable: Boolean(domesticOffice) && !products.length,
     };
     if (reason) {
       phase("ESCALATE");

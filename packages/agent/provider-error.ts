@@ -4,6 +4,7 @@ export class AgentError extends Error {
     public status = 503,
     public attempts = 0,
     public timing?: ProviderTiming,
+    public schemaIssues?: string[],
   ) {
     super(code);
   }

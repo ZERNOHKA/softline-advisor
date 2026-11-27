@@ -32,21 +32,28 @@ function safeGeneratedData(value: unknown): boolean {
     return Object.values(value).every(safeGeneratedData);
   return true;
 }
+const fieldsContract =
+  "Только перечисленные ключи set: " +
+  keys.options.join(", ") +
+  ". users, employees, devices, servers, cores, objects, units — целые JSON-числа от 1 до 1000000. " +
+  "budgetMinor — целое JSON-число в сотых долях валюты; 0 означает требование бесплатного ПО. currency — три заглавные латинские буквы; budgetScope — unit/total. " +
+  "unitType — user/device/server/license/item/other; licensing — new/renewal/upgrade/expansion. alternative и russianRegistry передавай только со значением true, если требование явное. " +
+  "required/preferred — до 8 объектов {name,value} со строками; excluded — до 8 строк; needs — 2–3 объекта {purpose,query,required}, где required обязателен и содержит до 4 объектов {name,value}. " +
+  "Остальные значения set — непустые строки до 120 символов; category — ID каталога. Не подставляй null, если данных нет: опусти поле. Платформу, на которой будет работать ПО, возвращай в os, а название запрошенного продукта — в product.";
 const contract = [
   'Объект: {"primary":"INTENT","secondary":["INTENT"],"set":{},"clear":[],"unknown":[],"conflicts":[],"assumed":[],"tools":[{"tool":"имя","args":{}}],"wording":"direct"}. Только primary обязательно. Без других ключей или Markdown.',
   "INTENT: " + intents.options.join(", "),
-  "Ключи полей: " +
-    keys.options.join(", ") +
-    ". В set числа users, employees, devices, servers, cores, objects, units и budgetMinor целые; budgetScope unit/total; licensing new/renewal/upgrade/expansion; alternative и russianRegistry только true; required/preferred массивы {name,value}; needs массив из 2–3 {purpose,query,required}. Остальные значения — строки, excluded — список строк. В clear/unknown/conflicts/assumed — только имена полей.",
+  fieldsContract,
+  "secondary — до 5 значений INTENT. clear/unknown/assumed — до 12 имён полей set, conflicts — до 8 имён.",
   "Вызовы: search_products {q}, search_categories {q}, search_vendors {q}, search_knowledge {q}, get_product {id}, get_product_variants {id}, compare_products {ids}. q содержит название семейства и значимые слова редакции; число пользователей и бюджет указывай в set. Артикул указывай как sku. ID карточки — строка, только в аргументах инструмента. В ids допускается до трёх разных ID. При отсутствии подходящего инструмента оставь tools пустым.",
 ].join("\n");
 const compactSystem = [
   system[0],
   "Верни только JSON. Из текущей реплики извлеки новые или изменённые требования. Сохраняй контекст, не выдумывай факты и не угадывай параметры. primary=CLARIFICATION для уточнения прежнего запроса. clear — явный отказ от параметра, unknown — клиент не знает значения, conflicts — несовместимые условия одной реплики.",
-  'Объект: {"primary":"INTENT","secondary":["INTENT"],"set":{},"clear":[],"unknown":[],"conflicts":[]}. Только primary обязательно.',
+  'Объект: {"primary":"INTENT","secondary":["INTENT"],"set":{},"clear":[],"unknown":[],"conflicts":[]}. Только primary обязательно. Не добавляй других ключей.',
   "INTENT: " + intents.options.join(", "),
-  "set: product (название семейства без описания лицензии или количества), sku, vendor, edition, version, purpose, term, os, infrastructure, fulfilment, architecture, deployment — строки. users, employees, devices, servers, cores, objects, units и budgetMinor — целые числа. Не смешивай единицы. budgetMinor в сотых долях, currency — трёхбуквенный код, budgetScope — unit или total. unitType — user/device/server/license/item/other. licensing — new/renewal/upgrade/expansion. alternative и russianRegistry только true при явном запросе.",
-  "Для независимых потребностей используй needs с 2–3 объектами {purpose,query,required}. required и preferred — списки {name,value}, excluded — строки в массиве. query — короткое название продукта или задачи. Не добавляй план инструментов, цены и утверждения о совместимости.",
+  "secondary — до 5 значений INTENT. clear/unknown — до 12 имён полей set, conflicts — до 8 имён. Не добавляй план инструментов, цены и утверждения о совместимости.",
+  fieldsContract,
 ].join("\n");
 const compactResult = interpretation.omit({
   tools: true,
@@ -137,10 +144,39 @@ export function prepareInterpretation(
 
 export function decodeInterpretation(body: unknown, compact: boolean) {
   const message = contentReply(body);
-  const value = (compact ? compactResult : interpretation).safeParse(
-    parseJson(message),
-  );
-  if (!value.success) throw new AgentError("LLM_SCHEMA", 502);
+  const raw = parseJson(message);
+  const value = (compact ? compactResult : interpretation).safeParse(raw);
+  if (!value.success) {
+    const known = new Set([
+      ...keys.options,
+      ...Object.keys(interpretation.shape),
+      "tool",
+      "args",
+      "ids",
+      "id",
+      "q",
+      "query",
+      "name",
+      "value",
+    ]);
+    const issues = value.error.issues
+      .slice(0, 8)
+      .map(
+        (issue) =>
+          (issue.path
+            .map((part) =>
+              typeof part === "number"
+                ? "[]"
+                : typeof part === "string" && known.has(part)
+                  ? part
+                  : "?",
+            )
+            .join(".") || "$") +
+          ":" +
+          issue.code,
+      );
+    throw new AgentError("LLM_SCHEMA", 502, 0, undefined, issues);
+  }
   if (!safeGeneratedData(value.data))
     throw new AgentError("LLM_UNSAFE_DATA", 502);
   return interpretation.parse(value.data);

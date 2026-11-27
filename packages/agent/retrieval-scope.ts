@@ -32,7 +32,12 @@ const definitions = {
     label: "Офисное ПО",
     roots: ["Офисные программы"],
     family:
-      /офисн.{0,10}(?:по\b|пакет|программ)|microsoft office|libreoffice|onlyoffice|мойофис|р7 офис|softmaker office/u,
+      /офисн.{0,10}(?:по(?: |$)|пакет|программ)|(?:^| )microsoft (?:office|365)|libreoffice|onlyoffice|мой\s?офис|р7 офис|softmaker office|officesuite|mobioffice|ashampoo office|hancom office|wordperfect office/u,
+  },
+  dictionary: {
+    label: "Словари и переводчики",
+    roots: ["Словари", "Переводчики"],
+    family: /словар|переводчик|lingvo|лингво|dictionary|promt/u,
   },
   os: {
     label: "Операционная система",
@@ -52,7 +57,10 @@ const definitions = {
   },
   backup: {
     label: "Резервное копирование",
-    roots: ["Резервное копирование"],
+    roots: [
+      "Программное обеспечение для резервного копирования",
+      "Резервное копирование",
+    ],
     family: /резервн.{0,15}копир|backup|резервн.{0,12}копи/u,
   },
   crypto: {
@@ -69,7 +77,7 @@ const security =
   /защит|антивирус|вирус|кибербезопас|anti virus|antivirus|security/u;
 const mailObject = /почт|(?<!intelligence )\bexchange\b|mailbox/u;
 const fileObject =
-  /файлов.{0,13}сервер|file server|файл(?:ы|ов) на (?:\p{L}+ ){0,3}сервер/u;
+  /файлов.{0,13}сервер|file server|файл(?:ы|ов) на (?:\p{L}+ ){0,3}(?:сервер|шар[аеуы])|общ\p{L}* папк/u;
 const mailAndFiles =
   /почт\p{L}* (?:и|а также) (?:общ\p{L}* )?файл(?:ы|ов)(?: |$)/u;
 const endpointObject =
@@ -94,19 +102,33 @@ export function inferAreas(task: string, named: string, raw: string): Area[] {
       result.unshift("endpoint");
     if (result.length) return result;
   }
-  if (
-    /офисн.{0,10}(?:по\b|пакет|программ)|таблиц|microsoft office|libreoffice|onlyoffice|мойофис/u.test(
-      text,
-    )
-  )
-    return ["office"];
   if (/электронн.{0,14}архив|архив.{0,18}пользовател/u.test(text))
     return ["archive"];
   if (/документооборот/u.test(text)) return ["edms"];
-  if (/резервн.{0,15}копир|backup/u.test(text)) return ["backup"];
+  if (/резервн.{0,15}копир|backup|резервн.{0,12}копи/u.test(text))
+    return ["backup"];
   if (/криптограф|криптозащит|шифрован|криптопро/u.test(text))
     return ["crypto"];
-  if (/настольн.{0,6}ос|операционн.{0,10}систем|\bwindows\s+\d+/u.test(text))
+  if (
+    /словар|переводчик|lingvo|лингво|переводить слова|перевод слова/u.test(text)
+  )
+    return ["dictionary"];
+  if (
+    definitions.office.family.test(text) ||
+    /(?:^| )(?:word|ворд\p{L}*|excel|docx?|xlsx?|documents)(?: |$)|таблиц|(?:откры|печат|распечат|редактир).{0,40}(?:документ|текстов.{0,8}файл)/u.test(
+      text,
+    ) ||
+    /^(?:документы|работа с документами)$/u.test(normalize(task))
+  )
+    return ["office"];
+  const target = normalize([task, named].join(" "));
+  if (
+    definitions.os.family.test(target) ||
+    /^(?:microsoft )?windows$/u.test(normalize(named)) ||
+    /настольн.{0,6}ос|операционн.{0,10}систем|(?:купить|нужна лицензия на|подберите) windows (?:10|11)/u.test(
+      normalize(raw),
+    )
+  )
     return ["os"];
   return [];
 }
@@ -186,7 +208,9 @@ export function classifySubject(
           (lexical.includes("file") || lexical.includes("storage"))))) ||
     (kind === "office" &&
       (exclusiveMail ||
-        /сканирован|ocr|microsoft project|microsoft visio/u.test(title))) ||
+        /сканирован|ocr|microsoft (?:project|visio|visual studio|exchange)|audit and control|advanced security|восстановлен|file recovery|word repair/u.test(
+          title,
+        ))) ||
     (kind === "mail" && exchange && !/\bexchange\b/u.test(title)) ||
     (kind === "archive" &&
       ((lexical.includes("edms") && !lexical.includes("archive")) ||
@@ -210,7 +234,7 @@ export function classifySubject(
         : "FILE_SERVER_ROLE_NOT_ESTABLISHED",
     };
   }
-  if (inFamily)
+  if (inFamily && (kind !== "office" || lexical.includes("office")))
     return {
       area: kind,
       status: "RELEVANT",

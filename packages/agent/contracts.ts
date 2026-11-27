@@ -61,7 +61,7 @@ export const requirements = z.strictObject({
   os: short,
   infrastructure: short,
   deployment: short,
-  budgetMinor: money,
+  budgetMinor: z.number().int().nonnegative().max(999999999999999),
   currency,
   budgetScope: z.enum(["unit", "total"]),
   required: z.array(facet).max(8),

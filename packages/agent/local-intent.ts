@@ -1,4 +1,6 @@
-import { interpretation } from "./contracts.js";
+import { interpretation, type State, type Values } from "./contracts.js";
+import { effective } from "./requirements-state.js";
+import { inferAreas, subjectLabel } from "./retrieval-scope.js";
 import { normalize } from "../core/input.js";
 
 const sku =
@@ -109,4 +111,147 @@ export function localIntent(
         clear: ["sku", "product", "needs", "alternative"],
       })
     : null;
+}
+
+export function requiresFreeProduct(text: string) {
+  const words = normalize(text);
+  if (
+    /не обязательно бесплат|не только бесплат|кроме бесплат|желательно бесплат|было бы лучше бесплат|бесплатн\p{L}* (?:доставк|пробн|демо|период|консультац)|платн\p{L}* или бесплатн|бесплатн\p{L}* или платн/u.test(
+      words,
+    )
+  )
+    return false;
+  return /(?:^| )(?:бесплатн\p{L}*|без оплаты|без платной лицензии|не хочу платить|не хочет платить|бюджет (?:ноль|0)|(?:до )?0 рублей)(?: |$)/u.test(
+    words,
+  );
+}
+
+export function localRecovery(text: string, state: State) {
+  const raw = normalize(text);
+  const unknown = () => interpretation.parse({ primary: "UNKNOWN" });
+  if (
+    /позовите специалиста|передайте специалисту|свяжите с (?:человеком|оператором|менеджером)/u.test(
+      raw,
+    )
+  )
+    return interpretation.parse({ primary: "HUMAN_HANDOFF" });
+  const purpose = effective(state.fields, "purpose");
+  const product = effective(state.fields, "product");
+  const needs = effective(state.fields, "needs");
+  const activeAreas = needs
+    ? needs.flatMap((need) => inferAreas(need.purpose, need.query, ""))
+    : inferAreas(purpose ?? "", product ?? "", "");
+  const areas = inferAreas("", "", text);
+  const [area] = areas;
+  if (
+    area &&
+    activeAreas.length &&
+    !areas.some((item) => activeAreas.includes(item))
+  )
+    return unknown();
+  const set: Values = {};
+  const windows = /(?:^| )(?:win(?:dows)?|вин(?:довс)?) (10|11)(?: |$)/u.exec(
+    raw,
+  )?.[1];
+  const platforms = [
+    ...(windows ? ["Windows " + windows] : []),
+    ...(/(?:^| )linux(?: |$)/u.test(raw) ? ["Linux"] : []),
+    ...(/(?:^| )macos(?: |$)/u.test(raw) ? ["macOS"] : []),
+  ];
+  if (
+    platforms.length &&
+    !/(?:не поддерживает|без linux|исключ\S* linux|никакого linux|linux не нужен|с linux не будем|вместо(?: \S+){0,2} linux)/u.test(
+      raw,
+    )
+  )
+    set.os = platforms.join(" и ");
+  const devices =
+    /(?:^| )([1-9]\d{0,5}) (?:компьютер|ноутбук|устройств|пк|компов)/u.exec(
+      raw,
+    )?.[1];
+  const employees =
+    /(?:^| )([1-9]\d{0,5}) (?:сотрудник|человек)/u.exec(raw)?.[1] ??
+    /(?:^| )человек ([1-9]\d{0,5})(?: |$)/u.exec(raw)?.[1];
+  if (devices) set.devices = Number(devices);
+  if (employees) set.employees = Number(employees);
+  if (areas.includes("mail") && /\bexchange\b/u.test(raw))
+    set.infrastructure = "Exchange";
+  if (
+    /(?:^| )российск\p{L}*|(?:^| )из российского(?: |$)|(?:^| )в реестре(?: |$)/u.test(
+      raw,
+    )
+  )
+    set.russianRegistry = true;
+  const budget =
+    /(?:^| )до ([1-9]\d{0,6})(?: (тысяч\p{L}*|тыс))? (?:руб\p{L}*|р)(?: |$)/u.exec(
+      raw,
+    ) ?? /(?:^| )до ([1-9]\d{0,4}) (тысяч\p{L}*|тыс)(?: |$)/u.exec(raw);
+  if (budget) {
+    set.budgetMinor = Number(budget[1]) * (budget[2] ? 100000 : 100);
+    set.currency = "RUB";
+  } else if (
+    !requiresFreeProduct(text) &&
+    /(?:до \d|бюджет|недорог|денег почти|до \p{L}+ тысяч)/u.test(raw)
+  ) {
+    return unknown();
+  }
+  const required = [...(effective(state.fields, "required") ?? [])];
+  for (const [pattern, negative, name, value] of [
+    [
+      /(?:^| )офлайн|без интернета/u,
+      /офлайн не нужен|не обязательно офлайн|не нужен офлайн/u,
+      "Режим работы",
+      "офлайн",
+    ],
+    [
+      /(?:^| )(?:макрос\p{L}*|vba)(?: |$)/u,
+      /макрос\S* не (?:нуж|важ)|без макрос/u,
+      "Поддержка макросов",
+      "да",
+    ],
+    [/(?:^| )docx(?: |$)/u, /без docx/u, "Поддерживаемый формат", "DOCX"],
+    [/(?:^| )xlsx(?: |$)/u, /без xlsx/u, "Поддерживаемый формат", "XLSX"],
+    [
+      /(?:^| )разов\p{L}* оплат|(?:^| )подписку не хочу(?: |$)/u,
+      /разов\S* оплат\S* не нуж/u,
+      "Тип лицензии",
+      "разовая покупка",
+    ],
+    [
+      /одн\S* консоли|консол\S* управлен|в одном месте/u,
+      /без консол/u,
+      "Централизованное управление",
+      "да",
+    ],
+  ] as const) {
+    if (
+      pattern.test(raw) &&
+      !negative.test(raw) &&
+      !required.some((entry) => entry.name === name && entry.value === value)
+    ) {
+      if (required.length === 8) return unknown();
+      required.push({ name, value });
+    }
+  }
+  if (required.length > (effective(state.fields, "required")?.length ?? 0))
+    set.required = required;
+  if (area === "dictionary" && /(?:^| )(?:lingvo|лингво)(?: |$)/u.test(raw))
+    set.product = /англ/u.test(raw)
+      ? "Lingvo английская"
+      : (product ?? "Lingvo");
+  if (areas.length > 1 && !needs) {
+    set.needs = areas.slice(0, 3).map((item) => ({
+      purpose: subjectLabel(item),
+      query: subjectLabel(item),
+      required: [],
+    }));
+  }
+  if (area && !purpose) set.purpose = areas.map(subjectLabel).join(" и ");
+  if (
+    area ||
+    (activeAreas.length &&
+      (Object.keys(set).length || requiresFreeProduct(text)))
+  )
+    return interpretation.parse({ primary: "PRODUCT_RECOMMENDATION", set });
+  return unknown();
 }

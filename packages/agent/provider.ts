@@ -370,7 +370,13 @@ export class ChatCompletions implements Provider {
           "LLM_UNAVAILABLE",
         ].includes(failure.code)
       )
-        throw new AgentError(failure.code, failure.status, attempts, timing);
+        throw new AgentError(
+          failure.code,
+          failure.status,
+          attempts,
+          timing,
+          failure.schemaIssues,
+        );
       const retryStarted = performance.now();
       const ready = await waitForRetry(delay, deadline);
       timing.backoffMs += Math.round(performance.now() - retryStarted);

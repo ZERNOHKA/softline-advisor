@@ -37,6 +37,7 @@ type Content = {
   needs?: Response["needs"];
   alternative?: Response["alternative"];
   specialConditions?: boolean;
+  domesticOfficeUnavailable?: boolean;
   appliedQuery?: string | null | undefined;
   costStatus?: string | undefined;
 
@@ -247,6 +248,11 @@ export function compose(state: State, content: Content): Response {
     text: [
       content.reference?.text ?? answer,
       ...missingNeeds,
+      ...(content.domesticOfficeUnavailable
+        ? [
+            "В разделе российского офисного ПО не нашлось доступного предложения, соответствие которому можно подтвердить по снимку. Каталог не подтверждает действующую запись в реестре.",
+          ]
+        : []),
       ...(!content.reference && !compatibility
         ? state.pending.map((question) => question.text)
         : []),
