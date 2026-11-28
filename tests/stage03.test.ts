@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { openCatalog } from "../packages/database/connection.js";
 import { Agent } from "../packages/agent/core.js";
-import { Sessions } from "../packages/agent/store.js";
+import { fresh, Sessions } from "../packages/agent/store.js";
 import {
   approvedFacts,
   searchKnowledge,
@@ -21,6 +21,8 @@ import {
 import { evaluateReply } from "../packages/agent/evaluation.js";
 import { TestProvider, find, get, type Script } from "./agent-fixtures.js";
 import { expandQuery } from "../packages/core/query.js";
+import { activeSource, ToolRunner } from "../packages/agent/tools.js";
+import type { Trace } from "../packages/agent/contracts.js";
 
 const temp = mkdtempSync(join(tmpdir(), "softline-kb-"));
 const db = openCatalog(
@@ -58,6 +60,7 @@ function caseAgent(script: Script, knowledge = kb) {
   const s = sessions.create();
   return {
     send: (text: string) => agent.send(s.id, s.token, { text }),
+    trace: () => agent.read(s.id, s.token).trace,
     close: () => sessions.close(),
   };
 }
@@ -94,6 +97,123 @@ test("knowledge prioritizes both requested topics before unrelated scope", async
     f.close();
   }
 });
+test("a missing delivery goal triggers one focused search within the original scope", async () => {
+  const f = caseAgent(() => ({ primary: "PURCHASE_CONDITIONS" }));
+  try {
+    const { reply } = await f.send(
+      "Оплата переводом от организации: согласование у нас занимает несколько дней из-за внутренних правил и длинной очереди с осени. Ещё вопрос: куда придёт электронный ключ Softline Store?",
+    );
+    assert.equal(reply.resolution?.status, "FULL");
+    assert.deepEqual(
+      reply.knowledge?.confirmed.map(({ topic }) => topic).sort(),
+      ["delivery", "payment"],
+    );
+    assert.ok(
+      reply.knowledge?.confirmed.every((hit) => verifyKnowledgeHit(kb, hit)),
+    );
+    assert.equal(reply.metrics?.llmCalls, 1);
+    assert.equal(reply.metrics?.toolCalls, 2);
+    const replans = f.trace().filter(({ event }) => event === "replan");
+    assert.equal(replans.length, 1);
+    assert.deepEqual(replans[0]?.fields, ["knowledge:delivery:electronic"]);
+  } finally {
+    f.close();
+  }
+});
+
+test("payment and the delivery channel do not complete an unanswered delivery deadline", async () => {
+  const f = caseAgent(() => ({ primary: "PURCHASE_CONDITIONS" }));
+  try {
+    const { reply } = await f.send(
+      "Можно ли оплатить заказ ООО переводом, куда придёт электронный ключ и когда его отправят в Softline Store?",
+    );
+    assert.equal(reply.resolution?.status, "PARTIAL");
+    assert.ok(reply.resolution?.solved.includes("knowledge:payment"));
+    assert.ok(reply.resolution?.solved.includes("knowledge:delivery"));
+    assert.ok(reply.resolution?.open.includes("knowledge:delivery:time"));
+    assert.match(
+      reply.text,
+      /не удалось подтвердить по документам: срок доставки/iu,
+    );
+    assert.equal(reply.handoff?.reason, "SPECIAL_CONDITIONS");
+    assert.equal(f.trace().filter(({ event }) => event === "replan").length, 1);
+  } finally {
+    f.close();
+  }
+});
+
+test("a comparison table does not complete an explicitly requested unknown field", async () => {
+  const f = caseAgent(() => ({ primary: "PRODUCT_COMPARISON" }));
+  try {
+    const { reply } = await f.send(
+      "Сравните карточки ID 324027 и ID 324029 по цене и редакции.",
+    );
+    assert.deepEqual(reply.comparison?.offerIds, ["324027", "324029"]);
+    assert.equal(reply.resolution?.status, "PARTIAL");
+    assert.ok(reply.resolution?.open.includes("comparison:param:Редакция"));
+    assert.equal(reply.metrics?.llmCalls, 0);
+  } finally {
+    f.close();
+  }
+});
+
+test("the optional search is skipped near the deadline and runs at most once", () => {
+  const trace: Trace[] = [];
+  const context = {
+    db,
+    source: activeSource(db),
+    state: fresh("goal-review"),
+    eligible: [],
+    allowedIds: new Set<string>(),
+    authorizeQuote: false,
+    trace,
+    knowledgePath: kb,
+  };
+  const q = "Softline Store электронная доставка";
+  const expired = new ToolRunner(context, undefined, Date.now() + 100);
+  assert.equal(
+    expired.replanKnowledge(q, ["knowledge:delivery:electronic"]),
+    undefined,
+  );
+  assert.deepEqual(trace, []);
+  const runner = new ToolRunner(context);
+  assert.equal(
+    runner.replanKnowledge(q, ["knowledge:delivery:electronic"])?.status,
+    "FOUND",
+  );
+  assert.equal(runner.replanKnowledge(q, ["knowledge:payment"]), undefined);
+  assert.equal(trace.filter(({ event }) => event === "replan").length, 1);
+  assert.equal(trace.filter(({ event }) => event === "tool").length, 1);
+});
+
+test("grounded shopping questions are answered before any requested handoff", async () => {
+  const plan = () => ({
+    primary: "PURCHASE_CONDITIONS",
+    secondary: ["HUMAN_HANDOFF"],
+  });
+  const text =
+    "Какие способы оплаты, куда доставят коробку и где получим электронный ключ в Softline Store?";
+  for (const explicit of [false, true]) {
+    const f = caseAgent(plan);
+    try {
+      const { reply } = await f.send(
+        explicit ? "Позовите менеджера. " + text : text,
+      );
+      assert.deepEqual(
+        reply.knowledge?.confirmed.map((h) => h.claimKey ?? h.topic).sort(),
+        ["delivery-electronic", "delivery-physical", "payment"],
+      );
+      assert.equal(
+        reply.handoff?.reason ?? null,
+        explicit ? "CLIENT_REQUEST" : null,
+      );
+      assert.equal(reply.resolution?.status, explicit ? "PARTIAL" : "FULL");
+    } finally {
+      f.close();
+    }
+  }
+});
+
 test("digital fulfilment vocabulary preserves the available in-budget Windows edition", async () => {
   const f = caseAgent(() => ({
     primary: "PRODUCT_RECOMMENDATION",

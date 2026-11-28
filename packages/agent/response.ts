@@ -16,6 +16,7 @@ import {
   summarizeRecommendations,
 } from "./response-summary.js";
 import type { KnowledgeHit, KnowledgeResult } from "../knowledge/search.js";
+import { normalize } from "../core/input.js";
 export function inputText(value: z.infer<typeof action>) {
   if (value.type === "handoff") return "Запрос передачи специалисту";
   if (value.type === "cancel") return "Отмена согласования";
@@ -34,6 +35,8 @@ type Content = {
   confirmed?: KnowledgeHit[];
   knowledgeConflicts?: string[];
   missingDocumentation?: boolean;
+  knowledgeGaps?: { key: string; label: string }[];
+  comparisonQuestion?: string | undefined;
   needs?: Response["needs"];
   alternative?: Response["alternative"];
   specialConditions?: boolean;
@@ -51,9 +54,29 @@ type Content = {
     solved: "catalog_comparison" | "offer_reference" | null;
   };
 };
+const comparisonGoals = [
+  [/цен[аеуы]|стоимост/u, "price", "цена"],
+  [/редакци/u, "param:Редакция", "редакция"],
+  [/срок|период/u, "param:Срок действия", "срок действия"],
+  [/тип лиценз|подписк/u, "param:Тип лицензии", "тип лицензии"],
+  [/наличи|доступност/u, "available", "наличие"],
+] as const;
+
+function comparisonGaps(content: Content) {
+  const query = normalize(content.comparisonQuestion ?? "");
+  return comparisonGoals.flatMap(([pattern, field, label]) => {
+    if (!pattern.test(query)) return [];
+    const row = content.comparison?.rows.find((item) => item.field === field);
+    return row?.cells.every((cell) => cell.status === "CONFIRMED")
+      ? []
+      : [{ key: "comparison:" + field, label }];
+  });
+}
+
 function resolution(
   state: State,
   c: Content,
+  gaps: { key: string }[],
 ): NonNullable<Response["resolution"]> {
   if (c.compatibility)
     return c.compatibility.confirmed
@@ -75,6 +98,13 @@ function resolution(
     (e) => e.status === "MATCH" && products.some((p) => p.id === e.product.id),
   );
   if (intents.includes("PRODUCT_LOOKUP") && match) solved.add("product");
+  if (
+    intents.includes("PRODUCT_LOOKUP") &&
+    !match &&
+    c.comparisonQuestion === undefined &&
+    !c.quote
+  )
+    open.add("product");
   if (intents.includes("PRICE_REQUEST")) {
     if (products.some((p) => p.priceStatus === "LISTED" && p.currency))
       solved.add("listed_price");
@@ -91,7 +121,9 @@ function resolution(
       open.add("availability");
   }
   if (c.comparison) solved.add("catalog_comparison");
+  else if (c.comparisonQuestion !== undefined) open.add("catalog_comparison");
   if (c.quote) solved.add("selection_confirmed");
+  else if (intents.includes("QUOTE_REQUEST")) open.add("selection_required");
   if (intents.includes("PRODUCT_RECOMMENDATION")) {
     if (match && !c.alternative && !c.needs?.length) solved.add("catalog_fit");
     else open.add("catalog_fit");
@@ -102,17 +134,32 @@ function resolution(
     c.costStatus === "LICENSING_UNVERIFIED"
   )
     open.add("license_entitlement");
-  if (c.needs?.length) open.add("bundle_compatibility");
+  if (c.needs?.length) {
+    for (const [index, need] of c.needs.entries()) {
+      const key = "need:" + (index + 1);
+      if (
+        need.checked.some(
+          (item) =>
+            need.candidateIds.includes(item.product.id) &&
+            item.subject?.status === "RELEVANT" &&
+            item.status === "MATCH",
+        )
+      )
+        solved.add(key);
+      else open.add(key);
+    }
+    open.add("bundle_compatibility");
+  }
   if (c.alternative) open.add("alternative_verification");
   if (c.missingDocumentation) open.add("documented_answer");
   if (c.specialConditions) open.add("individual_conditions");
   if (c.handoff) open.add(c.handoff.reason);
+  for (const gap of gaps) open.add(gap.key);
   for (const q of state.pending) open.add(q.key);
   for (const e of c.evaluations ?? []) {
     if (!products.some((p) => p.id === e.product.id)) continue;
     for (const x of e.checks)
-      if (x.mandatory && (x.status === "UNKNOWN" || x.status === "CONFLICT"))
-        open.add(x.key);
+      if (x.mandatory && x.status !== "MATCH") open.add(x.key);
   }
   return {
     status: solved.size
@@ -130,6 +177,8 @@ function resolution(
 }
 export function compose(state: State, content: Content): Response {
   const products = content.products ?? [];
+  const comparisonMissing = comparisonGaps(content);
+  const knowledgeMissing = content.knowledgeGaps ?? [];
   const warnings: string[] = [];
   if (products.some((p) => p.priceStatus !== "LISTED"))
     warnings.push("Цена не подтверждена. Требуется уточнение.");
@@ -288,12 +337,25 @@ export function compose(state: State, content: Content): Response {
       ...(!content.reference && !compatibility
         ? state.pending.map((question) => question.text)
         : []),
-      ...(content.missingDocumentation
+      ...(knowledgeMissing.length
         ? [
-            "Не удалось подтвердить ответ на этот вопрос по доступным документам.",
+            "Не удалось подтвердить по документам: " +
+              knowledgeMissing.map(({ label }) => label).join(", ") +
+              ".",
+          ]
+        : content.missingDocumentation
+          ? [
+              "Не удалось подтвердить ответ на этот вопрос по доступным документам.",
+            ]
+          : []),
+      ...(content.confirmed ?? []).map((hit) => hit.text),
+      ...(comparisonMissing.length && !content.comparison
+        ? [
+            "Не удалось сравнить запрошенные параметры: " +
+              comparisonMissing.map(({ label }) => label).join(", ") +
+              ".",
           ]
         : []),
-      ...(content.confirmed ?? []).map((hit) => hit.text),
       ...(content.handoff
         ? [
             "Подготовлена локальная запись для передачи специалисту. Отправка ещё не выполнена.",
@@ -341,6 +403,9 @@ export function compose(state: State, content: Content): Response {
       : {}),
     ...(content.needs?.length ? { needs: content.needs } : {}),
     ...(content.alternative ? { alternative: content.alternative } : {}),
-    resolution: resolution(state, content),
+    resolution: resolution(state, content, [
+      ...comparisonMissing,
+      ...knowledgeMissing,
+    ]),
   };
 }

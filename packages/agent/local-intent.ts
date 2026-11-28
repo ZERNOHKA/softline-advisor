@@ -2,6 +2,7 @@ import { interpretation, type State, type Values } from "./contracts.js";
 import { effective } from "./requirements-state.js";
 import { inferAreas, subjectLabel } from "./retrieval-scope.js";
 import { normalize } from "../core/input.js";
+import { knowledgeRequest } from "../knowledge/search.js";
 
 const sku =
   "(?=[A-Z0-9_-]{4,40}\\b)(?=[A-Z0-9_-]*\\d)[A-Z0-9](?:[A-Z0-9_-]*[A-Z0-9])";
@@ -126,6 +127,12 @@ export function requiresFreeProduct(text: string) {
   );
 }
 
+export function requestsHandoff(text: string) {
+  return /(?:позов|приглас|подключ|переключ|переда|соедин|перевед|свяж|хочу (?:связаться|поговорить)).{0,35}(?:специалист|человек|оператор|менеджер|консультант)|(?:нужен|позовите) (?:специалист|оператор|менеджер)/u.test(
+    normalize(text),
+  );
+}
+
 function namedCatalogQuery(text: string) {
   const tail =
     /^(?:ищу|интересует|нуж(?:ен|на|но)|(?:покажите|посмотрите|найдите)(?: (?:предложения|варианты))?|какие варианты)\s+(.+)$/iu.exec(
@@ -153,11 +160,7 @@ function namedCatalogQuery(text: string) {
 export function localRecovery(text: string, state: State) {
   const raw = normalize(text);
   const unknown = () => interpretation.parse({ primary: "UNKNOWN" });
-  if (
-    /позовите специалиста|передайте специалисту|свяжите с (?:человеком|оператором|менеджером)/u.test(
-      raw,
-    )
-  )
+  if (requestsHandoff(text))
     return interpretation.parse({ primary: "HUMAN_HANDOFF" });
   const purpose = effective(state.fields, "purpose");
   const product = effective(state.fields, "product");
@@ -306,5 +309,8 @@ export function localRecovery(text: string, state: State) {
       (Object.keys(set).length || requiresFreeProduct(text)))
   )
     return interpretation.parse({ primary: "PRODUCT_RECOMMENDATION", set });
+  const knowledge = knowledgeRequest(text);
+  if (knowledge.topics.length >= 2 && /softline|софтлайн|заказ/u.test(raw))
+    return interpretation.parse({ primary: "PURCHASE_CONDITIONS" });
   return unknown();
 }

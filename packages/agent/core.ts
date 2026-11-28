@@ -54,6 +54,7 @@ export class Agent {
   ) {}
   private async decide(job: Decision, remainingMs: number) {
     if (remainingMs <= 0) throw new AgentError("TURN_TIMEOUT");
+    job.deadlineAt = Date.now() + Math.min(8000, remainingMs);
     if (!this.catalogPath)
       return decide(this.db, job, undefined, this.knowledgePath);
     return decideInWorker(

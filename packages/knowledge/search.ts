@@ -22,6 +22,16 @@ export const topic = z.enum([
   "licensing",
 ]);
 export type Topic = z.infer<typeof topic>;
+const topicTerms: Record<Topic, string> = {
+  payment: "оплата",
+  delivery: "доставка",
+  order: "оформление заказа",
+  billing: "закрывающие документы",
+  activation: "активация",
+  renewal: "продление",
+  support: "техподдержка",
+  licensing: "переоформление лицензии",
+};
 const allowedSource = z.url().refine((url) => {
   const p = new URL(url);
   return (
@@ -94,19 +104,9 @@ export function searchKnowledge(
     if (!db.prepare("SELECT 1 FROM knowledge_active LIMIT 1").get())
       return { status: "NO_VERIFIED_CORPUS", documents: [] };
     const request = knowledgeRequest(query);
-    const anchors: Record<Topic, string> = {
-      payment: "оплата",
-      delivery: "доставка",
-      order: "заказ",
-      billing: "закрывающие",
-      activation: "активация",
-      renewal: "продление",
-      support: "техподдержка",
-      licensing: "лицензирование",
-    };
     const tokens = [
       ...new Set([
-        ...request.topics.map((t) => anchors[t]),
+        ...request.topics.flatMap((t) => queryTokens(topicTerms[t])),
         ...queryTokens(query),
       ]),
     ];
@@ -150,7 +150,7 @@ export function searchKnowledge(
 const topics: Record<Topic, RegExp> = {
   payment: /оплат|оплач|платеж|сбп|банковск.{0,12}карт|payment|\bpay\b/u,
   delivery:
-    /достав|самовывоз|курьер|(?:отправ|получ).{0,23}(?:ключ|лицензи)|shipping|delivery|pickup/u,
+    /достав|самовывоз|курьер|(?:отправ|получ|придет|поступит).{0,32}(?:ключ|лицензи)|(?:ключ|лицензи).{0,32}(?:отправ|получ|придет|поступит)|shipping|delivery|pickup/u,
   order: /оформ.{0,12}заказ|корзин|checkout|place.{0,8}order/u,
   billing: /закрывающ|бухгалтерск.{0,12}документ|\bупд\b|accounting|invoice/u,
   activation: /активир|активац|activate|activation/u,
@@ -168,14 +168,84 @@ export function knowledgeRequest(raw: string) {
   const requested = (Object.keys(topics) as Topic[]).filter((k) =>
     topics[k].test(text),
   );
-  const electronic = /электронн|electronic|digital/u.test(text);
+  const electronic = /электронн|цифров|electronic|digital/u.test(text);
   const physical =
-    /коробочн|физическ.{0,15}достав|курьер|самовывоз|physical|pickup/u.test(
+    /коробочн|коробк|физическ.{0,15}достав|курьер|самовывоз|physical|pickup/u.test(
       text,
     );
   const delivery =
     electronic === physical ? null : electronic ? "electronic" : "physical";
-  return { scope: selectedScope, topics: requested, delivery } as const;
+  const modes = [
+    ...(electronic ? ["electronic" as const] : []),
+    ...(physical ? ["physical" as const] : []),
+  ];
+  const deliveryTime =
+    /срок.{0,12}(?:достав|поставк)|(?:когда|как скоро|сколько ждать).{0,42}(?:придет|поступит|достав|отправ|получ)/u.test(
+      text,
+    );
+  return {
+    scope: selectedScope,
+    topics: requested,
+    delivery,
+    modes,
+    deliveryTime,
+  } as const;
+}
+
+export function missingKnowledge(
+  request: ReturnType<typeof knowledgeRequest>,
+  facts: KnowledgeHit[],
+) {
+  const gaps = request.topics.flatMap((topic) => {
+    if (topic === "delivery" && request.modes.length)
+      return request.modes
+        .filter(
+          (mode) =>
+            !facts.some(
+              (hit) =>
+                hit.topic === topic && hit.claimKey === "delivery-" + mode,
+            ),
+        )
+        .map((mode) => ({
+          topic,
+          key: "knowledge:delivery:" + mode,
+          label:
+            mode === "electronic"
+              ? "электронная доставка"
+              : "физическая доставка",
+        }));
+    return facts.some((hit) => hit.topic === topic)
+      ? []
+      : [{ topic, key: "knowledge:" + topic, label: topicTerms[topic] }];
+  });
+  if (
+    request.topics.includes("delivery") &&
+    request.deliveryTime &&
+    !facts.some(
+      (hit) => hit.topic === "delivery" && hit.claimKey === "delivery-time",
+    )
+  )
+    gaps.push({
+      topic: "delivery",
+      key: "knowledge:delivery:time",
+      label: "срок доставки",
+    });
+  return gaps;
+}
+
+export function knowledgeReplanQuery(
+  request: ReturnType<typeof knowledgeRequest>,
+  gaps: ReturnType<typeof missingKnowledge>,
+) {
+  const scope =
+    request.scope === "subscriptions"
+      ? "Softline Подписки"
+      : request.scope === "checkout"
+        ? "checkout"
+        : "Softline Store";
+  return [scope, ...new Set(gaps.map(({ label }) => label))]
+    .join(" ")
+    .slice(0, 120);
 }
 
 export function approvedFacts(
@@ -193,6 +263,7 @@ export function approvedFacts(
       request.topics.includes(h.topic) &&
       (h.topic !== "delivery" ||
         !request.delivery ||
+        h.claimKey === "delivery-time" ||
         h.claimKey === "delivery-" + request.delivery) &&
       age >= -86400000 &&
       age <= 180 * 86400000
@@ -207,14 +278,22 @@ export function approvedFacts(
     claims.set(key, variants);
   }
   const conflicts = [...claims].filter(([, v]) => v.size > 1).map(([k]) => k);
+  const approved = facts.filter(
+    (f) =>
+      !f.claimKey || !conflicts.includes(f.topic + " " + normalize(f.claimKey)),
+  );
+  const seen = new Set<string>();
+  const first = approved.filter((f) => {
+    const key = f.topic === "delivery" ? f.topic + ":" + f.claimKey : f.topic!;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   return {
-    confirmed: facts
-      .filter(
-        (f) =>
-          !f.claimKey ||
-          !conflicts.includes(f.topic + " " + normalize(f.claimKey)),
-      )
-      .slice(0, 4),
+    confirmed: [...first, ...approved.filter((f) => !first.includes(f))].slice(
+      0,
+      4,
+    ),
     conflicts,
   };
 }

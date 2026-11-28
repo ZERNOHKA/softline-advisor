@@ -205,6 +205,8 @@ export function summarizeRecommendations(
       }
       const verified = [...confirmed].filter((label) => !open.has(label));
       const listedPrice = fact(card, "price");
+      const term = fact(card, "param:Срок действия");
+      const license = fact(card, "param:Тип лицензии");
       const reason = applicable.length
         ? "Назначение по каталогу — " + applicable.join(", ") + "."
         : "Карточка из каталога для проверки по требованиям.";
@@ -214,6 +216,8 @@ export function summarizeRecommendations(
         listedPrice
           ? "Цена по снимку — " + listedPrice.text + "."
           : "Цена по снимку не подтверждена.",
+        ...(term ? ["Срок по снимку — " + term.text + "."] : []),
+        ...(license ? ["Тип лицензии по снимку — " + license.text + "."] : []),
         ...(verified.length
           ? ["По снимку подтверждено — " + verified.join(", ") + "."]
           : []),

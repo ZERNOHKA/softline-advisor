@@ -1,4 +1,4 @@
-import { requiresFreeProduct } from "./local-intent.js";
+import { requestsHandoff, requiresFreeProduct } from "./local-intent.js";
 import type { DatabaseSync } from "node:sqlite";
 import { snapshot } from "../database/connection.js";
 import type {
@@ -29,7 +29,9 @@ import { compose } from "./response.js";
 import { activeSource, ToolRunner } from "./tools.js";
 import {
   approvedFacts,
+  knowledgeReplanQuery,
   knowledgeRequest,
+  missingKnowledge,
   type KnowledgeResult,
 } from "../knowledge/search.js";
 import { normalize } from "../core/input.js";
@@ -61,6 +63,7 @@ export type Decision = {
   text: string | null;
   compatibility?: string | undefined;
   reference?: OfferReference | undefined;
+  deadlineAt?: number;
 };
 export function decide(
   db: DatabaseSync,
@@ -72,6 +75,7 @@ export function decide(
     text,
     compatibility,
     reference,
+    deadlineAt,
   }: Decision,
   onTool?: (active: boolean) => void,
   knowledgePath?: string,
@@ -107,7 +111,7 @@ export function decide(
       trace: events,
       knowledgePath,
     };
-    const tools = new ToolRunner(context, onTool);
+    const tools = new ToolRunner(context, onTool, deadlineAt);
     if (action) return decideAgreement(action, context, tools, phase);
     if (compatibility)
       return answerCompatibility(compatibility, context, tools, phase);
@@ -250,12 +254,22 @@ export function decide(
       .slice(0, 5);
     events.push({ event: "intent", intent: state.primary, fields: changed });
     const intents = [state.primary, ...state.secondary];
+    const requested = knowledgeRequest(rawText);
+    const compoundKnowledge =
+      intents.includes("PURCHASE_CONDITIONS") && requested.topics.length >= 2;
     let reason: HandoffReason | undefined = intents.includes("HUMAN_HANDOFF")
       ? "CLIENT_REQUEST"
       : intents.includes("OUT_OF_SCOPE")
         ? "OUT_OF_SCOPE"
         : undefined;
-    if (reason) {
+    if (
+      reason === "CLIENT_REQUEST" &&
+      compoundKnowledge &&
+      state.primary !== "HUMAN_HANDOFF" &&
+      !requestsHandoff(rawText)
+    )
+      reason = undefined;
+    if (reason && !(reason === "CLIENT_REQUEST" && compoundKnowledge)) {
       eligible.push(
         ...(state.last?.products.filter((item) =>
           state.found.includes(item.id),
@@ -289,7 +303,6 @@ export function decide(
     let comparison: Response["comparison"] = null;
     let knowledge: KnowledgeResult | undefined;
     const knowledgeQuery = rawText.trim().slice(0, 120);
-    const requested = knowledgeRequest(rawText);
     const namedQuestion =
       !comparable &&
       Boolean(
@@ -477,14 +490,19 @@ export function decide(
         });
       const result = tools.run("search_products", { ...filters, q });
       let accepted = accept(result.products);
-      if (q && !accepted.length && allowFallback)
+      if (q && !accepted.length && allowFallback) {
+        events.push({
+          event: "scoped_retry",
+          tool: "search_products",
+          fields: [area],
+        });
         accepted = accept(
           tools.run(
             "search_products",
             area === "office" ? { ...filters, q: "офисный пакет" } : filters,
           ).products,
         );
-      else if (q && accepted.length) appliedQuery = result.appliedQuery;
+      } else if (q && accepted.length) appliedQuery = result.appliedQuery;
       return accepted;
     };
     if (requestedNeeds) {
@@ -492,7 +510,6 @@ export function decide(
         const area =
           inferAreas(need.purpose, "", "")[0] ??
           inferAreas("", need.query, "")[0];
-        const scopedCandidates = area ? scoped(area, need.query, true) : [];
         const fields = {
           ...state.fields,
           purpose: {
@@ -512,6 +529,7 @@ export function decide(
             origin: "CLIENT",
             turn: state.turn,
           };
+        const scopedCandidates = area ? scoped(area, need.query, true) : [];
         const checked = scopedCandidates
           .map(({ item, subject }) => ({
             ...evaluate(item, fields, true),
@@ -757,15 +775,53 @@ export function decide(
     if (
       !knowledge &&
       (intents.includes("PURCHASE_CONDITIONS") ||
-        intents.includes("PRODUCT_QUESTION"))
+        intents.includes("PRODUCT_QUESTION") ||
+        requested.topics.length >= 2)
     ) {
       knowledge = tools.run("search_knowledge", {
         q: knowledgeQuery || "Условия покупки или документация продукта",
       });
     }
-    const { confirmed, conflicts: knowledgeConflicts } = knowledge
+    let approval = knowledge
       ? approvedFacts(knowledge, rawText)
       : { confirmed: [], conflicts: [] };
+    let knowledgeGaps = knowledge
+      ? missingKnowledge(requested, approval.confirmed)
+      : [];
+    if (
+      knowledgeGaps.length &&
+      knowledge &&
+      (knowledge.status === "FOUND" || knowledge.status === "NO_MATCH") &&
+      !approval.conflicts.length
+    ) {
+      const q = knowledgeReplanQuery(requested, knowledgeGaps);
+      if (normalize(q) !== normalize(knowledgeQuery)) {
+        const rerun = tools.replanKnowledge(
+          q,
+          knowledgeGaps.map(({ key }) => key),
+        );
+        if (rerun?.documents.length) {
+          const documents = [
+            ...new Map(
+              [...knowledge.documents, ...rerun.documents].map((hit) => [
+                hit.chunkId,
+                hit,
+              ]),
+            ).values(),
+          ];
+          approval = approvedFacts({ status: "FOUND", documents }, rawText);
+          knowledgeGaps = missingKnowledge(requested, approval.confirmed);
+          knowledge = {
+            status: "FOUND",
+            documents: [
+              ...approval.confirmed,
+              ...documents.filter((hit) => !approval.confirmed.includes(hit)),
+            ].slice(0, 6),
+          };
+        }
+      }
+    }
+    const { confirmed, conflicts: knowledgeConflicts } = approval;
     if (confirmed.length)
       events.push({
         event: "knowledge_evidence",
@@ -776,7 +832,7 @@ export function decide(
       Boolean(knowledge) &&
       (knowledgeConflicts.length > 0 ||
         !confirmed.length ||
-        requested.topics.some((t) => !confirmed.some((h) => h.topic === t)));
+        knowledgeGaps.length > 0);
     phase("EVALUATE");
     const matchFields = { ...state.fields };
     if (alternativeMode) {
@@ -856,6 +912,12 @@ export function decide(
         ids: products.map((p) => p.id).slice(0, 3),
       });
     state.pending = questions(state, displayed, intents);
+    if (comparable && !comparison && !state.pending.length)
+      state.pending.push({
+        key: "comparison_targets",
+        text: "Какие два предложения сравнить? Укажите их названия, артикулы или ID карточек.",
+        reason: "Для сравнения нужны две позиции из каталога.",
+      });
     state.asked = [
       ...new Set([...state.asked, ...state.pending.map((q) => q.key)]),
     ].slice(-24);
@@ -880,7 +942,10 @@ export function decide(
         intents.includes("LICENSE_UPGRADE")
       )
         reason = "LICENSING_UNVERIFIED";
-      else if (intents.includes("PURCHASE_CONDITIONS") && missingDocumentation)
+      else if (
+        (intents.includes("PURCHASE_CONDITIONS") || knowledgeGaps.length > 0) &&
+        missingDocumentation
+      )
         reason = "SPECIAL_CONDITIONS";
       else if (
         intents.includes("QUOTE_REQUEST") &&
@@ -906,6 +971,8 @@ export function decide(
       confirmed,
       knowledgeConflicts,
       missingDocumentation,
+      knowledgeGaps,
+      comparisonQuestion: comparable ? rawText : undefined,
       namedOs,
       namedQuestion,
       appliedQuery,

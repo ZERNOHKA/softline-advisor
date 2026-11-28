@@ -457,12 +457,34 @@ type Args<K extends ToolName> = z.input<Tools[K]["input"]>;
 type Result<K extends ToolName> = z.output<Tools[K]["output"]>;
 export class ToolRunner {
   private calls = 0;
+  private replanned = false;
   constructor(
     private context: RegistryContext,
     private onTool?: (active: boolean) => void,
+    private deadlineAt = Date.now() + 8000,
   ) {}
   run<K extends ToolName>(name: K, args: Args<K>): Result<K> {
     return this.execute(name, args) as Result<K>;
+  }
+  replanKnowledge(q: string, gaps: string[]) {
+    if (
+      this.replanned ||
+      this.calls >= 9 ||
+      this.deadlineAt - Date.now() < 2300
+    )
+      return undefined;
+    this.replanned = true;
+    this.context.trace.push({
+      event: "replan",
+      tool: "search_knowledge",
+      fields: gaps,
+    });
+    try {
+      return this.run("search_knowledge", { q });
+    } catch (error) {
+      if (!(error instanceof AgentError)) throw error;
+      return undefined;
+    }
   }
   execute(name: string, args: unknown): unknown {
     if (++this.calls > 12) throw new AgentError("TOOL_BUDGET", 422);
