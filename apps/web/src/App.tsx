@@ -228,7 +228,8 @@ export function App() {
             >
               {!hasMessages ? (
                 <Welcome
-                  disabled={active}
+                  disabled={active || !status}
+                  modelReady={status?.status === "READY"}
                   send={sendText}
                   demo={status?.demo === true}
                 />
@@ -353,7 +354,10 @@ export function App() {
             </div>
             <ChatComposer
               demo={status?.demo === true}
-              allowDemoFollowUp={state?.primary === "PRODUCT_RECOMMENDATION"}
+              allowDemoFollowUp={
+                status?.status === "READY" &&
+                state?.primary === "PRODUCT_RECOMMENDATION"
+              }
               allowHandoff={Boolean(
                 reply?.nextActions.includes("handoff") &&
                 state?.turn &&

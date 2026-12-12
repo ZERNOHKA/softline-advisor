@@ -39,21 +39,29 @@ const suggestions = [
   },
 ];
 
-const demoSuggestions = [
+const catalogSuggestions = [
   { ...suggestions[0]!, text: demoKnown },
-  suggestions[1]!,
   { ...suggestions[2]!, text: demoCompare },
 ];
+
+const demoSuggestions = [...catalogSuggestions, suggestions[1]!];
 
 export function Welcome({
   disabled,
   send,
   demo,
+  modelReady,
 }: {
   disabled: boolean;
   send: (text: string) => void;
   demo: boolean;
+  modelReady: boolean;
 }) {
+  const examples = !demo
+    ? suggestions
+    : modelReady
+      ? demoSuggestions
+      : catalogSuggestions;
   return (
     <div className="welcome">
       <div className="welcome-icon">
@@ -62,33 +70,31 @@ export function Welcome({
       <h2>Чем помочь?</h2>
       <p>
         {demo
-          ? "Выберите учебный пример или найдите предложение по артикулу."
+          ? "Выберите пример или введите артикул DEMO-DOCS-01."
           : "Найдите продукт или опишите задачу своими словами."}
       </p>
       <div className="suggestions">
-        {(demo ? demoSuggestions : suggestions).map(
-          ({ title, detail, text, icon: Icon }) => (
-            <button
-              key={title}
-              disabled={disabled}
-              className="suggestion"
-              onClick={() => send(text)}
-            >
-              <span className="suggestion-icon">
-                <Icon size={22} strokeWidth={1.7} aria-hidden />
-              </span>
-              <span>
-                <strong>{title}</strong>
-                <small>{detail}</small>
-              </span>
-              <ArrowDownRight
-                className="suggestion-arrow"
-                size={16}
-                aria-hidden
-              />
-            </button>
-          ),
-        )}
+        {examples.map(({ title, detail, text, icon: Icon }) => (
+          <button
+            key={title}
+            disabled={disabled}
+            className="suggestion"
+            onClick={() => send(text)}
+          >
+            <span className="suggestion-icon">
+              <Icon size={22} strokeWidth={1.7} aria-hidden />
+            </span>
+            <span>
+              <strong>{title}</strong>
+              <small>{detail}</small>
+            </span>
+            <ArrowDownRight
+              className="suggestion-arrow"
+              size={16}
+              aria-hidden
+            />
+          </button>
+        ))}
       </div>
     </div>
   );

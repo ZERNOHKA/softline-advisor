@@ -63,7 +63,22 @@ export function renderQuotePdf(
       const x = 42;
       const width = doc.page.width - 84;
       const bodyEnd = doc.page.height - 74;
-      const widths = [88, width - 88 - 64 - 79 - 64 - 64, 64, 79, 64, 64];
+      const bodySize = 9.5;
+      const skuWidth = 88;
+      const priceWidth = 79;
+      // Leave room for both cell margins and the full label in the selected font.
+      const pendingWidth = Math.max(
+        64,
+        Math.ceil(doc.fontSize(bodySize).widthOfString(unknown)) + 12,
+      );
+      const widths = [
+        skuWidth,
+        width - skuWidth - priceWidth - 3 * pendingWidth,
+        pendingWidth,
+        priceWidth,
+        pendingWidth,
+        pendingWidth,
+      ];
       const headers = [
         "Артикул",
         "Наименование",
@@ -78,7 +93,7 @@ export function renderQuotePdf(
         y = doc.y + 6;
       };
       function row(cells: string[], head = false) {
-        doc.fontSize(head ? 9 : 9.5);
+        doc.fontSize(head ? 9 : bodySize);
         const height = Math.max(
           18,
           ...cells.map(
@@ -118,7 +133,7 @@ export function renderQuotePdf(
         let alreadyPrinted = false;
         while (chars.length) {
           if (bodyEnd - y < 85) newTablePage();
-          doc.fontSize(9.5);
+          doc.fontSize(bodySize);
           const room = bodyEnd - y - 15;
           let size = chars.length;
           while (
